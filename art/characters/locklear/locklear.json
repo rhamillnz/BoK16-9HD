@@ -174,9 +174,9 @@
       "name": "jerkin",
       "kind": "leather",
       "color": [
-        0.17,
-        0.095,
-        0.045
+        0.075,
+        0.042,
+        0.022
       ],
       "offset": 0.012,
       "thickness": 0.004,
@@ -187,7 +187,13 @@
         "pelvis*"
       ],
       "zmin": 0.55,
-      "zmax": 0.8
+      "zmax": 0.8,
+      "material": {
+        "bump": 0.7,
+        "bump_scale": 140.0,
+        "rough": 0.6,
+        "coat": 0.08
+      }
     },
     {
       "name": "pauldrons",
@@ -470,5 +476,22 @@
     ],
     "tail": 0.18,
     "bone": "root"
+  },
+  "metahuman_outfit": {
+    "outfit": [
+      {
+        "name": "boots",
+        "zmin": 0.02
+      }
+    ],
+    "cloak": {
+      "wrap_top": 168,
+      "neck_raise": 0.03,
+      "drape": {
+        "offset": 0.012,
+        "fade": 0.08,
+        "relax": 3
+      }
+    }
   }
 }

@@ -194,6 +194,45 @@ def fit_shoes(body, rig):
     return ob
 
 
+def neck_pieces(face, rig, parts, worn, height):
+    """A MetaHuman's neck, collarbones and upper chest belong to the face mesh, not the body: cut each garment that
+    reaches up there from the face mesh too and join it to the body piece (rigid on spine_05, enough for a figure in
+    its bind pose)."""
+    face_rig = face.find_armature()
+    low = min((face.matrix_world @ v.co).z for v in face.data.vertices)
+    rest = outfit.rest_body_mesh(face)
+    sk = outfit.skin_mask(rest, face)
+    for part, g in zip(parts, worn):
+        if part.get("zmax", 2.0) * height <= low or "neck01" not in part["bones"] and "clavicle*" not in part["bones"]:
+            continue
+        piece = outfit.garment(rest, face, face_rig, part | {"trim": None}, height, sk, set())
+        if not len(piece.data.vertices):
+            bpy.data.objects.remove(piece, do_unlink=True)
+            continue
+        # the face mesh's UVs are in another tile than the body's: move the piece into the body piece's tile so the
+        # bake (which works in one 0-1 tile after mh_outfit_export shifts it) covers both
+        tu = math.floor(sum(d.uv.x for d in g.data.uv_layers[0].data) / max(1, len(g.data.uv_layers[0].data)))
+        tv = math.floor(sum(d.uv.y for d in g.data.uv_layers[0].data) / max(1, len(g.data.uv_layers[0].data)))
+        for d in piece.data.uv_layers[0].data:
+            d.uv.x = d.uv.x - math.floor(d.uv.x) + tu
+            d.uv.y = d.uv.y - math.floor(d.uv.y) + tv
+        if piece.data.uv_layers[0].name != g.data.uv_layers[0].name:
+            piece.data.uv_layers[0].name = g.data.uv_layers[0].name
+        for vg in list(piece.vertex_groups):
+            piece.vertex_groups.remove(vg)
+        piece.vertex_groups.new(name="spine_05").add(list(range(len(piece.data.vertices))), 1.0, "REPLACE")
+        piece.parent = rig
+        for m in piece.modifiers:
+            if m.type == "ARMATURE":
+                m.object = rig
+        bpy.ops.object.select_all(action="DESELECT")
+        piece.select_set(True)
+        g.select_set(True)
+        bpy.context.view_layer.objects.active = g
+        bpy.ops.object.join()
+        print(f"  {g.name}: added the neck and collar part from the face mesh")
+
+
 def dress(body, face, rig, height):
     fit_shoes(body, rig)
     over = {g["name"]: g for g in spec.get("metahuman_outfit", {}).get("outfit", [])}
@@ -208,6 +247,7 @@ def dress(body, face, rig, height):
     covered = set()
     worn = [outfit.garment(rest, body, rig, part, height, sk, covered) for part in parts]
     outfit.hide_covered_skin(body, covered)
+    neck_pieces(face, rig, parts, worn, height)
     panels = []
     if "tabard" in spec:
         pts = outfit.posed_vertices(body, height)
@@ -233,7 +273,8 @@ def dress(body, face, rig, height):
                 pts += outfit.posed_vertices(g, height)
         for g in panels:
             pts += outfit.posed_vertices(g, height)
-        outfit.cloak(pts, rig, spec["cloak"] | spec.get("metahuman_outfit", {}).get("cloak", {}), height)
+        surfaces = [body, face] + [g for g in worn if g.name in spec["cloak"].get("fit_over", []) + ["doublet"]] + panels
+        outfit.cloak(pts, rig, spec["cloak"] | spec.get("metahuman_outfit", {}).get("cloak", {}), height, surfaces)
     for w in spec.get("weapons", []):
         outfit.sword_at_hip(rig, w, height, 1 if w.get("side", "left") == "left" else -1)
 

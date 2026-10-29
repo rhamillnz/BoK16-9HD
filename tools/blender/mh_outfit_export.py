@@ -116,6 +116,7 @@ def make_mesh_final(ob):
                 d.uv.y -= dv
 
 
+SIZES = {"tabard_front": 4096, "tabard_back": 2048, "cloak": 2048, "doublet": 2048, "jerkin": 2048}
 CHANNELS = {"color": ("Base Color", "sRGB"), "rough": ("Roughness", "Non-Color"), "metal": ("Metallic", "Non-Color")}
 
 
@@ -130,7 +131,8 @@ def bake(ob):
     surface = out.inputs["Surface"].links[0].from_socket if out.inputs["Surface"].links else None
     result = {}
     for key, (inp, space) in list(CHANNELS.items()) + [("normal", (None, "Non-Color"))]:
-        img = bpy.data.images.new(f"{ob.name}_{key}", SIZE, SIZE, alpha=False)
+        size = SIZES.get(ob.name, SIZE)
+        img = bpy.data.images.new(f"{ob.name}_{key}", size, size, alpha=False)
         img.colorspace_settings.name = space
         node = nt.nodes.new("ShaderNodeTexImage")
         node.image = img

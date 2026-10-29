@@ -539,7 +539,7 @@ def _bone_z(rig, name, tail=False):
     return (rig.matrix_world @ (b.tail_local if tail else b.head_local)).z
 
 
-def cloak(pts, rig, spec, height):
+def cloak(pts, rig, spec, height, surfaces=None):
     """A heavy cloak hung from the neck, built row by row around the posed body. Each row is the body's outline
     seen from above, measured per angle (so broad shoulders and armour are fully wrapped, unlike an ellipse):
     closed round the base of the neck, over the shoulders, then hanging from the shoulder points behind the arms,
@@ -615,6 +615,8 @@ def cloak(pts, rig, spec, height):
             zz = z - 0.03 * hang * (0.5 + 0.5 * math.sin(ang * 5.0 + phases[2]))  # uneven hem
             row.append(Vector((math.sin(ang) * rad * fold, cy + math.cos(ang) * rad * fold, zz)))
         grid.append(row)
+    if spec.get("drape") and surfaces:
+        _drape(grid, surfaces, spec["drape"], armpit, cy)
     mesh = bpy.data.meshes.new("cloak")
     verts = [v for row in grid for v in row]
     faces = [(r * cols + c, r * cols + c + 1, (r + 1) * cols + c + 1, (r + 1) * cols + c)
@@ -676,6 +678,47 @@ def cloak(pts, rig, spec, height):
         _parent_to_bone(clasp, rig, spec.get("bone", "spine01"))
     print(f"  cloak: {len(verts)} verts from {top:.2f} m to {bottom:.2f} m (armpit {armpit:.2f} m)")
     return ob
+
+
+def _world_bvh(objects):
+    """One BVH tree over the evaluated (posed) surfaces of several objects, in world space."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    verts, polys = [], []
+    for ob in objects:
+        ev = ob.evaluated_get(dg)
+        m = ev.to_mesh()
+        base = len(verts)
+        verts += [ob.matrix_world @ v.co for v in m.vertices]
+        polys += [[base + i for i in p.vertices] for p in m.polygons]
+        ev.to_mesh_clear()
+    return BVHTree.FromPolygons(verts, polys)
+
+
+def _drape(grid, surfaces, spec, armpit, cy):
+    """Lay the cloak's shoulders on what is under them: each vertex above the armpit moves to the nearest point of
+    those surfaces plus a clearance, so it neither floats above nor passes through the shoulders. Fades out over
+    spec fade metres below the armpit."""
+    tree = _world_bvh(surfaces)
+    off, fade = spec.get("offset", 0.012), spec.get("fade", 0.08)
+    for row in grid:
+        for i, v in enumerate(row):
+            k = min(1.0, max(0.0, (v.z - (armpit - fade)) / fade))
+            if k <= 0:
+                continue
+            q, n, _, _ = tree.find_nearest(v)
+            if q is None:
+                continue
+            out = Vector((v.x, v.y - cy, 0.0))
+            out = (out.normalized() if out.length > 1e-6 else Vector()) + Vector((0, 0, 0.6))
+            if n.dot(out) < 0:
+                n = -n
+            row[i] = v.lerp(q + n * off, k)
+    # relax along the rows so neighbouring vertices that landed on different surfaces do not make steps
+    for _ in range(spec.get("relax", 3)):
+        for r, row in enumerate(grid):
+            if row[0].z < armpit - fade:
+                continue
+            row[1:-1] = [row[i] * 0.5 + (row[i - 1] + row[i + 1]) * 0.25 for i in range(1, len(row) - 1)]
 
 
 # ---- Tabard panels and emblem ------------------------------------------------------------------------------
