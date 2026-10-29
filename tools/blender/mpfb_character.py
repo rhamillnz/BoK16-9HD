@@ -146,6 +146,14 @@ def wear(by_type, height):
             target = panels[0]
             img = os.path.join(os.path.dirname(SPEC_PATH), spec["tabard"]["emblem"]["image"])
             outfit.emblem_decal(target, rig, spec["tabard"]["emblem"], height, img)
+    if "belt" in spec:
+        pts = outfit.posed_vertices(body, height)
+        for g in worn:
+            if g.name in spec["belt"].get("over", []):
+                pts += outfit.posed_vertices(g, height)
+        for g in panels:
+            pts += outfit.posed_vertices(g, height)
+        outfit.belt(pts, rig, spec["belt"], height)
     if "cloak" in spec:
         pts = outfit.posed_vertices(body, height)
         for g in worn:

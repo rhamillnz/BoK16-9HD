@@ -798,6 +798,136 @@ def emblem_decal(target, rig, spec, height, image_path):
     return ob
 
 
+def _hull(points):
+    """Convex hull of 2D points (x, y), anticlockwise."""
+    pts = sorted(set(points))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _hull_radius(hull, c, ang):
+    """Distance from c to the hull along the direction (sin ang, cos ang)."""
+    dx, dy = math.sin(ang), math.cos(ang)
+    best = 0.0
+    for (ax, ay), (bx, by) in zip(hull, hull[1:] + hull[:1]):
+        ex, ey = bx - ax, by - ay
+        den = dx * ey - dy * ex
+        if abs(den) < 1e-12:
+            continue
+        t = ((ax - c[0]) * ey - (ay - c[1]) * ex) / den
+        u = ((ax - c[0]) * dy - (ay - c[1]) * dx) / den
+        if t > 0 and -1e-9 <= u <= 1 + 1e-9:
+            best = max(best, t)
+    return best
+
+
+def belt(pts, rig, spec, height):
+    """A leather belt pulled tight round the waist (the convex outline of everything it goes over), with a round
+    O-ring buckle at the front and the strap's end hanging down from it over the tabard.
+
+    pts: (position, is_arm) of the posed body and the garments under the belt. Angles are measured round the
+    vertical axis from the back (0) to the front (pi)."""
+    z = spec["z"] * height
+    h = spec.get("width", 0.038)
+    ease = spec.get("ease", 0.004)
+    thick = spec.get("thickness", 0.005)
+    cols = 120
+    leather = material("belt", "leather", spec["color"], **spec.get("material", {}))
+    metal = _material("buckle", spec.get("buckle_color", (0.72, 0.72, 0.74)), rough=0.3, metal=1.0)
+    torso = [p for p, a in pts if not a]
+    rings = [_hull([(p.x, p.y) for p in torso if abs(p.z - (z + dz)) < 0.01]) for dz in (-h / 2, 0.0, h / 2)]
+    cy = sum(y for x, y in rings[1]) / len(rings[1])
+    c = (0.0, cy)
+    # One outline for the whole strap (a belt is straight-sided): the widest of the three slices at each angle.
+    angles = [math.tau * i / cols for i in range(cols)]
+    radii = [max(_hull_radius(r, c, a) for r in rings) + ease for a in angles]
+    verts = [Vector((math.sin(a) * r, cy + math.cos(a) * r, z + dz))
+             for dz in (-h / 2, h / 2) for a, r in zip(angles, radii)]
+    faces = [(i, (i + 1) % cols, cols + (i + 1) % cols, cols + i) for i in range(cols)]
+    mesh = bpy.data.meshes.new("belt")
+    mesh.from_pydata(verts, [], faces)
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    ob = bpy.data.objects.new("belt", mesh)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.data.materials.append(leather)
+    sol = ob.modifiers.new("Thickness", "SOLIDIFY")
+    sol.thickness = thick
+    sol.offset = 1.0
+    sol.use_even_offset = True
+    bev = ob.modifiers.new("Edges", "BEVEL")
+    bev.width, bev.segments = 0.0015, 2
+    _parent_to_bone(ob, rig, spec.get("bone", "root"))
+
+    # Buckle: an O-ring lying flat on the front of the belt, a little to his left.
+    ab = math.pi - spec.get("buckle_angle", 0.12)
+    out = Vector((math.sin(ab), math.cos(ab), 0.0))
+    at = Vector((0.0, cy, z)) + out * (max(_hull_radius(r, c, ab) for r in rings) + ease + thick + 0.004)
+    ring_r = spec.get("buckle_radius", 0.026)
+    bpy.ops.mesh.primitive_torus_add(major_radius=ring_r, minor_radius=spec.get("buckle_wire", 0.0045),
+                                     major_segments=40, minor_segments=12, location=at)
+    buckle = bpy.context.object
+    buckle.name = "belt_buckle"
+    buckle.rotation_euler = out.to_track_quat("Z", "Y").to_euler()
+    bpy.context.view_layer.update()  # so the parenting below keeps the rotation
+    buckle.data.materials.append(metal)
+    for poly in buckle.data.polygons:
+        poly.use_smooth = True
+    _parent_to_bone(buckle, rig, spec.get("bone", "root"))
+
+    # The loose end: out over the ring, then down the front, lying on whatever is below the belt.
+    side = Vector((out.y, -out.x, 0.0))  # along the belt
+    length, sw = spec.get("tail", 0.18), h * 0.9
+    rows = 26
+    front = [p for p in torso if p.z < z - h / 2]
+    tail_v, prev = [], None
+    for r in range(rows):
+        t = r / (rows - 1)
+        # starts folded over the top of the ring, then lies on whatever is below
+        zz = at.z + ring_r * 0.7 - t * (length + ring_r * 0.7)
+        cx = at.x + side.x * ring_r * 0.2
+        near = [p for p in front if abs(p.z - zz) < 0.012 and abs(p.x - cx) < sw]
+        y = at.y - 0.008
+        if near and zz < at.z - ring_r:
+            lie = min(p.y for p in near) - thick - 0.002
+            k = min(1.0, (at.z - ring_r - zz) / 0.04)
+            y = y + (max(lie, y) - y) * k
+        prev = y
+        tip = max(0.0, (t - 0.88) / 0.12)  # pointed tip
+        w = sw / 2 * (1.0 - 0.85 * tip ** 0.8)
+        for s_ in (-1.0, 0.0, 1.0):
+            tail_v.append(Vector((cx + s_ * w, y - 0.003 * (1 - abs(s_)), zz)))
+    tail_f = [(r * 3 + k, r * 3 + k + 1, r * 3 + k + 4, r * 3 + k + 3) for r in range(rows - 1) for k in range(2)]
+    tm = bpy.data.meshes.new("belt_end")
+    tm.from_pydata(tail_v, [], tail_f)
+    for poly in tm.polygons:
+        poly.use_smooth = True
+    tail = bpy.data.objects.new("belt_end", tm)
+    bpy.context.scene.collection.objects.link(tail)
+    tail.data.materials.append(leather)
+    sol = tail.modifiers.new("Thickness", "SOLIDIFY")
+    sol.thickness = thick
+    sub = tail.modifiers.new("Subdivision", "SUBSURF")
+    sub.levels, sub.render_levels = 1, 2
+    _parent_to_bone(tail, rig, spec.get("bone", "root"))
+    print(f"  belt at {z:.2f} m, buckle at x {at.x:+.3f} m, end hangs {length:.2f} m")
+    return ob
+
+
 # ---- Weapons -----------------------------------------------------------------------------------------------
 
 
