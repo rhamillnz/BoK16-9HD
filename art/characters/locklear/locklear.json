@@ -363,10 +363,15 @@
     "borrow_garments": false,
     "body": {
       "height": 177.0,
-      "across_shoulder": "x1.18",
-      "chest": "x1.04",
-      "hip": "x0.93",
-      "high_hip": "x0.95"
+      "across_shoulder": "x1.12",
+      "front_interscye_length": "x1.1",
+      "chest": "x1.05",
+      "neck": 38.5,
+      "neck_base": 40.5,
+      "waist": "x0.96",
+      "hip": "x0.865",
+      "high_hip": "x0.9",
+      "muscularity": 0.4
     },
     "skin": {
       "u": 0.45,
@@ -382,7 +387,7 @@
     "grooms": {
       "Hair": "Hair/WI_Hair_S_LowPonytail",
       "Mustache": "Mustaches/WI_Mustache_S_PencilThin",
-      "Eyebrows": "Eyebrows/WI_Eyebrows_M_Natural",
+      "Eyebrows": "Eyebrows/WI_Eyebrows_M_Full",
       "Eyelashes": "Eyelashes/WI_Eyelashes_S_Thin",
       "Peachfuzz": "Peachfuzz/WI_Peachfuzz_M_Thin"
     },
@@ -392,14 +397,21 @@
         "Redness": 0.62
       },
       "Mustache": {
-        "Melanin": 0.72,
-        "Redness": 0.62
+        "Melanin": 0.8,
+        "Redness": 0.55
       },
       "Eyebrows": {
-        "Melanin": 0.72,
-        "Redness": 0.62
+        "Melanin": 0.86,
+        "Redness": 0.45
       }
-    }
+    },
+    "face_blend": [
+      [
+        0.4,
+        "Mikel+Kelvin+Cameron+Mateo",
+        "self"
+      ]
+    ]
   },
   "tabard": {
     "top": 0.815,
