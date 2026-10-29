@@ -14,6 +14,19 @@ import bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
+# Specs name MakeHuman bones ("upperleg01*", "spine02"). To dress another skeleton (a MetaHuman), fill ALIAS with
+# each MakeHuman bone or pattern used and the patterns or bone it stands for there.
+ALIAS = {}
+
+
+def _expand(patterns):
+    return [q for p in patterns for q in ALIAS.get(p, [p])]
+
+
+def _bone(name):
+    return ALIAS.get(name, [name])[0]
+
+
 # ---- Materials ---------------------------------------------------------------------------------------------
 
 
@@ -189,6 +202,8 @@ def rest_body_mesh(body):
 
 def skin_mask(rest, body):
     """True for real skin vertices (MakeHuman's 'body' group), False for helper geometry."""
+    if "body" not in body.vertex_groups:  # no helper geometry (not a MakeHuman mesh): all skin
+        return [True] * len(rest.vertices)
     gi = body.vertex_groups["body"].index
     return [any(g.group == gi and g.weight > 0.5 for g in v.groups) for v in rest.vertices]
 
@@ -210,8 +225,8 @@ def coverage(rest, body, rig, part, height, skin):
     deform = {b.name for b in rig.data.bones}
 
     def wanted(n):
-        return (n in deform and any(fnmatch.fnmatch(n, p) for p in part["bones"])
-                and not any(fnmatch.fnmatch(n, p) for p in part.get("exclude", [])))
+        return (n in deform and any(fnmatch.fnmatch(n, p) for p in _expand(part["bones"]))
+                and not any(fnmatch.fnmatch(n, p) for p in _expand(part.get("exclude", []))))
 
     want = [wanted(n) or n in part.get("include_groups", []) for n in names]
     zmin = part.get("zmin", -1.0) * height
@@ -285,7 +300,7 @@ def garment(rest, body, rig, part, height, skin, covered):
     if part.get("smooth_bones"):
         # Boots and the like: melt toes and heel detail into one shape.
         dl = bm.verts.layers.deform.active
-        idx = [g.index for g in body.vertex_groups if any(fnmatch.fnmatch(g.name, p) for p in part["smooth_bones"])]
+        idx = [g.index for g in body.vertex_groups if any(fnmatch.fnmatch(g.name, p) for p in _expand(part["smooth_bones"]))]
         soft = [v for v in bm.verts if dl and sum(v[dl].get(i, 0.0) for i in idx) > 0.3]
         for _ in range(part.get("smooth_iterations", 25)):
             bmesh.ops.smooth_vert(bm, verts=soft, factor=0.6, use_axis_x=True, use_axis_y=True, use_axis_z=True)
@@ -506,7 +521,7 @@ def posed_vertices(ob, height, arm_patterns=("shoulder01*", "upperarm*", "lowera
     dg = bpy.context.evaluated_depsgraph_get()
     ev = ob.evaluated_get(dg)
     names = [g.name for g in ob.vertex_groups]
-    arm = [any(fnmatch.fnmatch(n, p) for p in arm_patterns) for n in names]
+    arm = [any(fnmatch.fnmatch(n, p) for p in _expand(arm_patterns)) for n in names]
     body = ob.vertex_groups.get("body")
     out = []
     for v, ev_v in zip(ob.data.vertices, ev.data.vertices):
@@ -520,7 +535,7 @@ def posed_vertices(ob, height, arm_patterns=("shoulder01*", "upperarm*", "lowera
 
 
 def _bone_z(rig, name, tail=False):
-    b = rig.data.bones[name]
+    b = rig.data.bones[_bone(name)]
     return (rig.matrix_world @ (b.tail_local if tail else b.head_local)).z
 
 
@@ -995,7 +1010,7 @@ def _parent_to_bone(ob, rig, bone):
     world = ob.matrix_world.copy()
     ob.parent = rig
     ob.parent_type = "BONE"
-    ob.parent_bone = bone
+    ob.parent_bone = _bone(bone)
     bpy.context.view_layer.update()
     ob.matrix_world = world
 
