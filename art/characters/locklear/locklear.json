@@ -211,14 +211,14 @@
     }
   ],
   "moustache": {
-    "height": 0.008,
-    "length": 0.007,
-    "spacing": 0.0003,
-    "fill": 0.75,
-    "radius": 4e-05,
+    "height": 0.0082,
+    "length": 0.0085,
+    "spacing": 0.00025,
+    "fill": 0.88,
+    "radius": 5e-05,
     "melanin": 0.6,
     "redness": 0.8,
-    "width": 1.02
+    "width": 1.04
   },
   "pose": {
     "upperarm01.L": [
