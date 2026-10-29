@@ -348,6 +348,24 @@ def _onto_last(bm, spec):
         top = spec.get("top") or max((mw @ v.co).z for v in ev.data.vertices)
         xs = [(mw @ v.co).x for v in ev.data.vertices]
         lo, hi = min(xs), max(xs)
+        if spec.get("outer_only"):
+            # only the shoe's outside: drop its lining (facing in toward the middle of each shoe) and the underside
+            # of the sole, so the leather never lands inside the shoe or folds under it
+            wv = [mw @ v.co for v in ev.data.vertices]
+            mids = {}
+            for q in wv:
+                mids.setdefault(q.x > 0, []).append(q)
+            mids = {k: sum(ps, Vector()) / len(ps) for k, ps in mids.items()}
+            keep = []
+            for poly in ev.data.polygons:
+                c = sum((wv[i] for i in poly.vertices), Vector()) / len(poly.vertices)
+                n = (mw.to_3x3() @ poly.normal).normalized()
+                if n.z > -0.5 and n.dot(c - mids[c.x > 0]) > 0:
+                    keep.append(list(poly.vertices))
+            tree = BVHTree.FromPolygons(wv, keep)
+            mw, inv = Matrix.Identity(4), Matrix.Identity(4)
+            print(f"  last: {len(keep)} of {len(ev.data.polygons)} shoe faces are its outside")
+
         def snap(v, k):
             loc, n, _, _ = tree.find_nearest(inv @ v.co)
             if loc is not None:
@@ -364,6 +382,11 @@ def _onto_last(bm, spec):
             for v in inner:
                 snap(v, 1.0)
         print(f"  {len(near)} boot vertices shaped onto {shoe.name} (top {top:.3f} m)")
+    if spec.get("floor"):
+        # a clean welt line just above the sole, instead of the ragged cut through the toes
+        bm.verts.index_update()
+        bm.verts.ensure_lookup_table()
+        iso_cut(bm, [v.co.z - spec["floor"] for v in bm.verts])
 
 
 def trim_part(rest, body, rig, part, cov):
@@ -615,6 +638,17 @@ def cloak(pts, rig, spec, height, surfaces=None):
             zz = z - 0.03 * hang * (0.5 + 0.5 * math.sin(ang * 5.0 + phases[2]))  # uneven hem
             row.append(Vector((math.sin(ang) * rad * fold, cy + math.cos(ang) * rad * fold, zz)))
         grid.append(row)
+    drop = spec.get("front_drop", 0.0)
+    if drop:
+        # worn loose: the front edges fall open from the neck, lowest at the edge, nothing lowered at the armpit
+        span = spec.get("front_drop_span", 0.22)  # how far round from each edge, as a fraction of the row
+        for row in grid:
+            depth = (row[0].z - armpit) / max(1e-6, top - armpit)
+            if depth <= 0:
+                continue
+            for i, v in enumerate(row):
+                e = max(0.0, 1.0 - min(i, cols - 1 - i) / ((cols - 1) * span))
+                v.z -= drop * e * e * min(1.0, depth)
     if spec.get("drape") and surfaces:
         _drape(grid, surfaces, spec["drape"], armpit, cy)
     mesh = bpy.data.meshes.new("cloak")
@@ -664,10 +698,23 @@ def cloak(pts, rig, spec, height, surfaces=None):
                                location=(e.x, e.y - 0.004, e.z - 0.012), rotation=(math.pi / 2, 0, 0)))
             parts.append(_prim("uv_sphere", "clasp_boss", silver, radius=r * 0.45, segments=16, ring_count=8,
                                location=(e.x, e.y - 0.009, e.z - 0.012)))
-        mid = (ends[0] + ends[1]) / 2
-        span = (ends[1] - ends[0]).length
-        parts.append(_prim("cylinder", "clasp_chain", silver, radius=0.0025, depth=span, vertices=8,
-                           location=(mid.x, mid.y - 0.006, mid.z - 0.02), rotation=(0, math.pi / 2, 0)))
+        sag = spec.get("clasp_sag", 0.0)
+        if sag:
+            # a loose chain hanging between the two discs
+            a, b = [Vector((e.x, e.y - 0.007, e.z - 0.012)) for e in ends]
+            n = 10
+            chain = [a.lerp(b, i / n) - Vector((0, 0.004 * math.sin(math.pi * i / n), sag * 4 * (i / n) * (1 - i / n)))
+                     for i in range(n + 1)]
+            for p0, p1 in zip(chain, chain[1:]):
+                d = p1 - p0
+                parts.append(_prim("cylinder", "clasp_chain", silver, radius=0.0022, depth=d.length * 1.15,
+                                   vertices=8, location=tuple((p0 + p1) / 2),
+                                   rotation=tuple(d.to_track_quat("Z", "Y").to_euler())))
+        else:
+            mid = (ends[0] + ends[1]) / 2
+            span = (ends[1] - ends[0]).length
+            parts.append(_prim("cylinder", "clasp_chain", silver, radius=0.0025, depth=span, vertices=8,
+                               location=(mid.x, mid.y - 0.006, mid.z - 0.02), rotation=(0, math.pi / 2, 0)))
         bpy.ops.object.select_all(action="DESELECT")
         for q in parts:
             q.select_set(True)
@@ -771,7 +818,9 @@ def tabard_panels(pts, rig, spec, height):
                 if q[1] is None:
                     vals = [o[1] for o in row if o[1] is not None]
                     q[1] = (min(vals) if side < 0 else max(vals)) if vals else grid[r - 1][c][1]
-        # cloth bridges hollows: smooth across and down a few times
+        # cloth bridges hollows: smooth across and down a few times, but never sink back inside what it lies over
+        # (smoothing alone pulls it in over the chest, where a jerkin underneath then shows through)
+        floor = [[q[1] for q in row] for row in grid]
         for _ in range(spec.get("smooth", 4)):
             for row in grid:
                 ys = [q[1] for q in row]
@@ -781,6 +830,9 @@ def tabard_panels(pts, rig, spec, height):
                 ys = [grid[r][c][1] for r in range(rows)]
                 for r in range(rows):
                     grid[r][c][1] = (ys[max(r - 1, 0)] + 2 * ys[r] + ys[min(r + 1, rows - 1)]) / 4
+            for r, row in enumerate(grid):
+                for c in range(cols):
+                    row[c][1] = (min if side < 0 else max)(row[c][1], floor[r][c])
         # below the belt it hangs: never back toward the body
         for c in range(cols):
             for r in range(1, rows):
@@ -1003,7 +1055,10 @@ def sword_at_hip(rig, spec, height, side):
     """A sheathed rapier or dagger hanging from the belt: scabbard, grip, guard (swept ring) and pommel."""
     steel = material("steel", "steel", (0.62, 0.62, 0.6))
     leather = material(f"scabbard_{spec['kind']}", "leather", spec.get("scabbard", (0.09, 0.05, 0.03)))
-    grip_mat = material("grip", "leather", (0.05, 0.03, 0.02))
+    if spec.get("grip_metal"):  # a wire-bound steel grip
+        grip_mat = _material("grip_steel", tuple(spec["grip_metal"]), rough=0.42, metal=1.0)
+    else:
+        grip_mat = material("grip", "leather", (0.05, 0.03, 0.02))
     brass = _material("brass", (0.65, 0.45, 0.2), rough=0.35, metal=1.0)
     blade = spec["blade"]
     width = spec.get("width", 0.017)

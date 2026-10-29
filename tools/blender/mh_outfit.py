@@ -15,6 +15,7 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
@@ -159,7 +160,7 @@ def fit_shoes(body, rig):
                     # the skin shows: find the leather inward of it and push that out past the skin
                     back = tree.ray_cast(p, -d, 0.08)
                     if back[0] is not None:
-                        pushes.append((back[0], d, back[3] + 0.0045))
+                        pushes.append((back[0], d, back[3] + 0.0065))
                     break
         if not pushes:
             break
@@ -233,8 +234,21 @@ def neck_pieces(face, rig, parts, worn, height):
         print(f"  {g.name}: added the neck and collar part from the face mesh")
 
 
+def sole_only(shoe, cut):
+    """Once the boots have been shaped over the shoe, cut the shoe off below the boot leg's hem: the leg covers the
+    rest, and the shoe's own collar and heel tab would otherwise poke through it."""
+    bm = bmesh.new()
+    bm.from_mesh(shoe.data)
+    gone = [v for v in bm.verts if v.co.z > cut]
+    bmesh.ops.delete(bm, geom=gone, context="VERTS")
+    bm.to_mesh(shoe.data)
+    bm.free()
+    print(f"  shoes cut off above {cut:.3f} m ({len(gone)} vertices removed)")
+
+
 def dress(body, face, rig, height):
-    fit_shoes(body, rig)
+    shoe = fit_shoes(body, rig)
+    mh = spec.get("metahuman_outfit", {})
     over = {g["name"]: g for g in spec.get("metahuman_outfit", {}).get("outfit", [])}
     parts = []
     for g in spec.get("outfit", []):
@@ -248,10 +262,16 @@ def dress(body, face, rig, height):
     worn = [outfit.garment(rest, body, rig, part, height, sk, covered) for part in parts]
     outfit.hide_covered_skin(body, covered)
     neck_pieces(face, rig, parts, worn, height)
+    if shoe is not None and mh.get("shoe_cut"):
+        sole_only(shoe, mh["shoe_cut"])
     panels = []
     if "tabard" in spec:
+        tab = spec["tabard"] | mh.get("tabard", {})
         pts = outfit.posed_vertices(body, height)
-        panels = outfit.tabard_panels(pts, rig, spec["tabard"], height)
+        for g in worn:  # lie over the clothes under it, not just the body
+            if g.name in tab.get("over", []):
+                pts += outfit.posed_vertices(g, height)
+        panels = outfit.tabard_panels(pts, rig, tab, height)
         if spec["tabard"].get("emblem"):
             img = os.path.join(os.path.dirname(SPEC_PATH), spec["tabard"]["emblem"]["image"])
             outfit.emblem_decal(panels[0], rig, spec["tabard"]["emblem"], height, img)
@@ -274,7 +294,7 @@ def dress(body, face, rig, height):
         for g in panels:
             pts += outfit.posed_vertices(g, height)
         surfaces = [body, face] + [g for g in worn if g.name in spec["cloak"].get("fit_over", []) + ["doublet"]] + panels
-        outfit.cloak(pts, rig, spec["cloak"] | spec.get("metahuman_outfit", {}).get("cloak", {}), height, surfaces)
+        outfit.cloak(pts, rig, spec["cloak"] | mh.get("cloak", {}), height, surfaces)
     for w in spec.get("weapons", []):
         outfit.sword_at_hip(rig, w, height, 1 if w.get("side", "left") == "left" else -1)
 

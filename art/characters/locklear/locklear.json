@@ -331,7 +331,12 @@
       "hip_x": 0.2,
       "hip_z": 0.565,
       "hip_y": -0.05,
-      "width": 0.018
+      "width": 0.018,
+      "grip_metal": [
+        0.5,
+        0.5,
+        0.48
+      ]
     },
     {
       "kind": "dagger",
@@ -342,7 +347,12 @@
       "width": 0.012,
       "tilt": 12,
       "hip_x": 0.17,
-      "hip_z": 0.57
+      "hip_z": 0.57,
+      "grip_metal": [
+        0.5,
+        0.5,
+        0.48
+      ]
     }
   ],
   "clothes": [
@@ -382,7 +392,7 @@
     "skin": {
       "u": 0.45,
       "v": 0.55,
-      "roughness": 0.8,
+      "roughness": 1.12,
       "show_top_underwear": false,
       "face_texture": 7
     },
@@ -414,7 +424,7 @@
     "face_blend": [
       [
         0.4,
-        "Mikel+Kelvin+Cameron+Mateo",
+        "Mikel",
         "self"
       ]
     ],
@@ -481,12 +491,37 @@
     "outfit": [
       {
         "name": "boots",
-        "zmin": 0.02
+        "zmin": -0.01,
+        "last": {
+          "object": "shoes03",
+          "offset": 0.004,
+          "blend": 0.015,
+          "relax": 4,
+          "top": 0.08,
+          "outer_only": true,
+          "floor": 0.05
+        },
+        "bones": [
+          "lowerleg*",
+          "foot*",
+          "toe*"
+        ]
       }
     ],
+    "shoe_cut": 0.065,
+    "tabard": {
+      "over": [
+        "jerkin",
+        "doublet"
+      ],
+      "offset": 0.014,
+      "neck_scoop": 0.035
+    },
     "cloak": {
-      "wrap_top": 168,
-      "neck_raise": 0.03,
+      "wrap_top": 160,
+      "neck_raise": 0.0,
+      "front_drop": 0.06,
+      "clasp_sag": 0.035,
       "drape": {
         "offset": 0.012,
         "fade": 0.08,

@@ -116,6 +116,37 @@ def make_mesh_final(ob):
                 d.uv.y -= dv
 
 
+def split_by_material(obs):
+    """One object per material: only the first material of an object is baked, so a sword joined from leather,
+    steel and brass parts would come out all leather."""
+    out = []
+    for ob in obs:
+        if len([m for m in ob.data.materials if m]) < 2:
+            out.append(ob)
+            continue
+        base = ob.name
+        bpy.ops.object.select_all(action="DESELECT")
+        bpy.context.view_layer.objects.active = ob
+        ob.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.separate(type="MATERIAL")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        pieces = [o for o in bpy.context.selected_objects]
+        for o in pieces:
+            used = {p.material_index for p in o.data.polygons}
+            mat = o.data.materials[min(used)] if used else None
+            o.data.materials.clear()
+            for p in o.data.polygons:
+                p.material_index = 0
+            if mat:
+                o.data.materials.append(mat)
+                o.name = base if o is ob else f"{base}_{mat.name.split('.')[0]}"
+        print(f"  {base} split into {[o.name for o in pieces]}")
+        out += pieces
+    return out
+
+
 SIZES = {"tabard_front": 4096, "tabard_back": 2048, "cloak": 2048, "doublet": 2048, "jerkin": 2048}
 CHANNELS = {"color": ("Base Color", "sRGB"), "rough": ("Roughness", "Non-Color"), "metal": ("Metallic", "Non-Color")}
 
@@ -131,7 +162,7 @@ def bake(ob):
     surface = out.inputs["Surface"].links[0].from_socket if out.inputs["Surface"].links else None
     result = {}
     for key, (inp, space) in list(CHANNELS.items()) + [("normal", (None, "Non-Color"))]:
-        size = SIZES.get(ob.name, SIZE)
+        size = SIZES.get(ob.name, SIZES.get(ob.name.split("_")[0], SIZE))
         img = bpy.data.images.new(f"{ob.name}_{key}", size, size, alpha=False)
         img.colorspace_settings.name = space
         node = nt.nodes.new("ShaderNodeTexImage")
@@ -212,6 +243,7 @@ def main():
     slots = {}
     for ob in obs:
         make_mesh_final(ob)
+    obs = split_by_material(obs)
     for ob in obs:
         bpy.ops.object.select_all(action="DESELECT")
         ob.select_set(True)
