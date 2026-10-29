@@ -136,6 +136,13 @@ def wear(by_type, height):
             if g.name in spec["cloak"].get("fit_over", []):
                 pts += outfit.posed_vertices(g, height)
         outfit.cloak(pts, rig, spec["cloak"], height)
+    if "tabard" in spec:
+        pts = outfit.posed_vertices(body, height)
+        outfit.tabard_panels(pts, rig, spec["tabard"], height)
+        if spec["tabard"].get("emblem"):
+            target = next(g for g in worn if g.name == spec["tabard"].get("over", "tabard"))
+            img = os.path.join(os.path.dirname(SPEC_PATH), spec["tabard"]["emblem"]["image"])
+            outfit.emblem_decal(target, rig, spec["tabard"]["emblem"], height, img)
     for w in spec.get("weapons", []):
         outfit.sword_at_hip(rig, w, height, 1 if w.get("side", "left") == "left" else -1)
 

@@ -58,8 +58,45 @@ MATERIAL_KINDS = {
 }
 
 
-def material(name, kind, color):
-    return _material(name, color, **MATERIAL_KINDS[kind])
+def material(name, kind, color, **overrides):
+    return _material(name, color, **(MATERIAL_KINDS[kind] | overrides))
+
+
+def trimmed_material(name, kind, color, trim_color, trim_width):
+    """Cloth with a metallic border where the UVs come within trim_width of an edge (for panels made with 0-1 UVs)."""
+    mat = material(name, kind, color)
+    nt = mat.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    uv = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(uv.outputs["UV"], sep.inputs[0])
+
+    def op(kind_, a, b=None):
+        m = nt.nodes.new("ShaderNodeMath")
+        m.operation = kind_
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                m.inputs[i].default_value = v
+            else:
+                nt.links.new(v, m.inputs[i])
+        return m.outputs[0]
+
+    u, v = sep.outputs["X"], sep.outputs["Y"]
+    edge = op("MINIMUM", op("MINIMUM", u, op("SUBTRACT", 1.0, u)), op("MINIMUM", v, op("SUBTRACT", 1.0, v)))
+    mask = op("LESS_THAN", edge, trim_width)
+    trim = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    trim.inputs["Base Color"].default_value = (*trim_color, 1.0)
+    trim.inputs["Metallic"].default_value = 1.0
+    trim.inputs["Roughness"].default_value = 0.35
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    out = nt.nodes["Material Output"]
+    nt.links.new(mask, mix.inputs["Fac"])
+    nt.links.new(bsdf.outputs[0], mix.inputs[1])
+    nt.links.new(trim.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs["Surface"])
+    return mat
 
 
 # ---- Rest-pose body ----------------------------------------------------------------------------------------
@@ -167,6 +204,8 @@ def garment(rest, body, rig, part, height, skin, covered):
     if part.get("hide_bones"):
         hid = coverage(rest, body, rig, {"bones": part["hide_bones"]}, height, skin)
         covered.update(i for i, c in enumerate(hid) if c > 0)
+    if part.get("trim"):
+        trim_part(rest, body, rig, part, cov)
     mesh = rest.copy()
     mesh.name = part["name"]
     bm = bmesh.new()
@@ -200,7 +239,7 @@ def garment(rest, body, rig, part, height, skin, covered):
         poly.use_smooth = True
     ob = _new_object(part["name"], mesh, rig, body)
     ob.data.materials.clear()
-    ob.data.materials.append(material(part["name"], part["kind"], part["color"]))
+    ob.data.materials.append(material(part["name"], part["kind"], part["color"], **part.get("material", {})))
     sol = ob.modifiers.new("Thickness", "SOLIDIFY")
     sol.thickness = part.get("thickness", 0.002)
     sol.offset = 1.0
@@ -208,6 +247,36 @@ def garment(rest, body, rig, part, height, skin, covered):
     sub = ob.modifiers.new("Subdivision", "SUBSURF")
     sub.levels, sub.render_levels = 1, 2
     print(f"  garment {part['name']}: {len(mesh.vertices)} verts")
+    return ob
+
+
+def trim_part(rest, body, rig, part, cov):
+    """A metallic band along the garment's edges: the strip of the garment within a little of its cut line, pushed
+    out just past the cloth so it reads as piping or edging."""
+    t = part["trim"]
+    width = t.get("width", 0.25)  # in coverage units: bone weight, or 1 per 4 cm of a height limit
+    strip = [min(c, width - c) for c in cov]
+    mesh = rest.copy()
+    mesh.name = part["name"] + "_trim"
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    iso_cut(bm, strip)
+    bm.normal_update()
+    for v in bm.verts:
+        v.co += v.normal * (part["offset"] + part.get("thickness", 0.002) + t.get("lift", 0.0015))
+    bm.to_mesh(mesh)
+    bm.free()
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    ob = _new_object(part["name"] + "_trim", mesh, rig, body)
+    ob.data.materials.clear()
+    ob.data.materials.append(_material(part["name"] + "_trim", t.get("color", (0.8, 0.8, 0.82)), rough=0.32, metal=1.0))
+    sol = ob.modifiers.new("Thickness", "SOLIDIFY")
+    sol.thickness = t.get("thickness", 0.0025)
+    sol.offset = 1.0
+    ob.modifiers.move(ob.modifiers.find("Thickness"), 0)
+    sub = ob.modifiers.new("Subdivision", "SUBSURF")
+    sub.levels, sub.render_levels = 1, 2
     return ob
 
 
@@ -252,13 +321,19 @@ def moustache(rest, body, rig, spec, skin):
     step = spec.get("spacing", 0.00032)
     reach = spec.get("height", 0.009)
     width = spec.get("width", 1.04)
+    gap = spec.get("lip_gap", 0.0008)  # keep the roots off the red of the lip
+    # The lower edge is a straight line just above the highest point of the lip (the cupid's bow), drooping a
+    # little toward the corners, so the moustache does not trace the lip's M shape.
+    peak = max(z for k, z in bins.items() if abs(k * 0.003) < half * 0.6)
     roots = []
     x = -half * width
     while x <= half * width:
         top = lip_top(x)
         u = x / half
         if top is not None:
-            gap = spec.get("lip_gap", 0.0008)  # keep the roots off the red of the lip
+            base = peak + gap - spec.get("droop", 0.0) * u * u
+            if spec.get("straight", False):
+                top = max(base, top + gap) - gap
             band = reach * max(0.05, 1.0 - spec.get("taper", 0.6) * u * u)
             z = top + gap
             while z < top + gap + band:
@@ -455,7 +530,117 @@ def cloak(pts, rig, spec, height):
         bpy.context.scene.collection.objects.link(fur)
         fur.data.materials.append(material("fur", "fur", spec["fur"]["color"]))
         _parent_to_bone(fur, rig, spec.get("bone", "spine01"))
+    if spec.get("clasp"):
+        silver = _material("clasp", spec["clasp"].get("color", (0.8, 0.8, 0.82)), rough=0.3, metal=1.0)
+        ends = [grid[0][0], grid[0][-1]]
+        r = spec["clasp"].get("radius", 0.022)
+        parts = []
+        for e in ends:
+            parts.append(_prim("cylinder", "clasp_disc", silver, radius=r, depth=0.006, vertices=24,
+                               location=(e.x, e.y - 0.004, e.z - 0.012), rotation=(math.pi / 2, 0, 0)))
+            parts.append(_prim("uv_sphere", "clasp_boss", silver, radius=r * 0.45, segments=16, ring_count=8,
+                               location=(e.x, e.y - 0.009, e.z - 0.012)))
+        mid = (ends[0] + ends[1]) / 2
+        span = (ends[1] - ends[0]).length
+        parts.append(_prim("cylinder", "clasp_chain", silver, radius=0.0025, depth=span, vertices=8,
+                           location=(mid.x, mid.y - 0.006, mid.z - 0.02), rotation=(0, math.pi / 2, 0)))
+        bpy.ops.object.select_all(action="DESELECT")
+        for q in parts:
+            q.select_set(True)
+        bpy.context.view_layer.objects.active = parts[0]
+        bpy.ops.object.join()
+        clasp = bpy.context.object
+        clasp.name = "cloak_clasp"
+        _parent_to_bone(clasp, rig, spec.get("bone", "spine01"))
     print(f"  cloak: {len(verts)} verts from {top:.2f} m to {bottom:.2f} m (armpit {armpit:.2f} m)")
+    return ob
+
+
+# ---- Tabard panels and emblem ------------------------------------------------------------------------------
+
+
+def tabard_panels(pts, rig, spec, height):
+    """Front and back panels of a tabard hanging from the waist: each row sits just off the front (or back) of the
+    torso and hips, never moving back in as it goes down, so below the hips it falls straight past the legs."""
+    top, bottom = spec["top"] * height, spec["bottom"] * height
+    half_w = spec.get("half_width", 0.16) * height / 1.77
+    rows, cols = 24, 18
+    torso = [p for p, a in pts if not a]
+    mat = trimmed_material("tabard_panel", "cloth", spec["color"], spec.get("trim", (0.8, 0.8, 0.82)),
+                           spec.get("trim_width", 0.05))
+    made = []
+    for side in (-1.0, 1.0):  # -1 front (faces -Y), +1 back
+        verts, uvs = [], []
+        prev = None
+        for r in range(rows):
+            t = r / (rows - 1)
+            z = top + (bottom - top) * t
+            w = half_w * (1.0 + spec.get("flare", 0.12) * t)
+            band = [p for p in torso if abs(p.z - z) < 0.015 * height and abs(p.x) < w]
+            if band:
+                edge = (min if side < 0 else max)(p.y for p in band) + side * spec.get("offset", 0.025)
+            else:
+                edge = prev
+            if prev is not None:
+                edge = min(edge, prev) if side < 0 else max(edge, prev)
+            prev = edge
+            for c in range(cols):
+                x = -w + 2 * w * c / (cols - 1)
+                curve = side * 0.015 * (1 - (x / w) ** 2)  # a little rounded across, like cloth over the body
+                verts.append(Vector((x, edge + curve, z)))
+                uvs.append((c / (cols - 1), 1.0 - t))
+        faces = [(r * cols + c, r * cols + c + 1, (r + 1) * cols + c + 1, (r + 1) * cols + c)
+                 for r in range(rows - 1) for c in range(cols - 1)]
+        if side > 0:
+            faces = [tuple(reversed(f)) for f in faces]
+        mesh = bpy.data.meshes.new("tabard_front" if side < 0 else "tabard_back")
+        mesh.from_pydata(verts, [], faces)
+        uv = mesh.uv_layers.new(name="UVMap")
+        for poly in mesh.polygons:
+            poly.use_smooth = True
+            for li in poly.loop_indices:
+                uv.data[li].uv = uvs[mesh.loops[li].vertex_index]
+        ob = bpy.data.objects.new(mesh.name, mesh)
+        bpy.context.scene.collection.objects.link(ob)
+        ob.data.materials.append(mat)
+        sol = ob.modifiers.new("Thickness", "SOLIDIFY")
+        sol.thickness = 0.003
+        sub = ob.modifiers.new("Subdivision", "SUBSURF")
+        sub.levels, sub.render_levels = 1, 2
+        _parent_to_bone(ob, rig, spec.get("bone", "root"))
+        made.append(ob)
+    print(f"  tabard panels from {top:.2f} m to {bottom:.2f} m")
+    return made
+
+
+def emblem_decal(target, rig, spec, height, image_path):
+    """An image (with alpha) laid onto a garment: a small grid in front of it, shrink-wrapped onto its surface."""
+    size = spec.get("size", 0.2)
+    z = spec["z"] * height
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=40, y_subdivisions=40, size=size,
+                                    location=(0, -0.3, z), rotation=(math.pi / 2, 0, 0))
+    ob = bpy.context.object
+    ob.name = "emblem"
+    sw = ob.modifiers.new("Onto garment", "SHRINKWRAP")
+    sw.target = target
+    sw.wrap_method = "PROJECT"
+    sw.use_project_y = True
+    sw.use_negative_direction = True
+    sw.use_positive_direction = True
+    sw.offset = spec.get("lift", 0.002)
+    mat = bpy.data.materials.new("emblem")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.load(image_path)
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
+    bsdf.inputs["Metallic"].default_value = spec.get("metallic", 0.85)
+    bsdf.inputs["Roughness"].default_value = 0.35
+    ob.data.materials.append(mat)
+    _parent_to_bone(ob, rig, spec.get("bone", "spine02"))
+    print(f"  emblem {image_path.split('/')[-1]} on {target.name}")
     return ob
 
 
