@@ -211,14 +211,17 @@
     }
   ],
   "moustache": {
-    "height": 0.0082,
-    "length": 0.0085,
-    "spacing": 0.00025,
-    "fill": 0.88,
+    "height": 0.0068,
+    "length": 0.0058,
+    "spacing": 0.00024,
+    "fill": 0.95,
     "radius": 5e-05,
     "melanin": 0.6,
     "redness": 0.8,
-    "width": 1.04
+    "width": 1.04,
+    "lip_gap": 0.0022,
+    "taper": 0.45,
+    "stand_out": 0.75
   },
   "pose": {
     "upperarm01.L": [
@@ -254,7 +257,7 @@
     "cols": 96,
     "wrap_top": 150,
     "wrap_shoulder": 100,
-    "wrap": 78,
+    "wrap": 64,
     "folds": 0.24,
     "ease": 0.12,
     "fit_over": [
@@ -263,7 +266,7 @@
       "doublet"
     ],
     "flare": 0.12,
-    "stand_off": 0.03,
+    "stand_off": 0.05,
     "square": 3.2,
     "sector": 14
   },
@@ -309,15 +312,19 @@
     "conform": false,
     "borrow_garments": false,
     "body": {
-      "height": 177.0
+      "height": 177.0,
+      "across_shoulder": "x1.11",
+      "chest": "x1.03"
     },
     "skin": {
       "u": 0.45,
       "v": 0.55,
-      "roughness": 0.8
+      "roughness": 0.8,
+      "show_top_underwear": false
     },
     "clear_slots": [
-      "Beard"
+      "Beard",
+      "Outfits"
     ],
     "grooms": {
       "Hair": "Hair/WI_Hair_S_LowPonytail",
@@ -339,19 +346,6 @@
         "Melanin": 0.72,
         "Redness": 0.62
       }
-    },
-    "outfit": "WI_DefaultGarment",
-    "outfit_params": {
-      "PrimaryColorShirt": [
-        0.07,
-        0.004,
-        0.006
-      ],
-      "PrimaryColorShort": [
-        0.02,
-        0.018,
-        0.016
-      ]
     }
   }
 }

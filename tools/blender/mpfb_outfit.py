@@ -258,10 +258,13 @@ def moustache(rest, body, rig, spec, skin):
         top = lip_top(x)
         u = x / half
         if top is not None:
-            band = reach * max(0.05, 1.0 - 0.6 * u * u)
-            z = top + 0.0008
-            while z < top + band:
-                keep = (1.0 - 0.45 * abs(u) ** 2) * (1.0 - 0.5 * ((z - top) / band) ** 2)
+            gap = spec.get("lip_gap", 0.0008)  # keep the roots off the red of the lip
+            band = reach * max(0.05, 1.0 - spec.get("taper", 0.6) * u * u)
+            z = top + gap
+            while z < top + gap + band:
+                h = (z - top - gap) / band
+                # Even cover through the band with a soft top edge, thinning only toward the corners.
+                keep = (1.0 - 0.45 * abs(u) ** 2) * (1.0 if h < 0.65 else max(0.0, 1.0 - (h - 0.65) / 0.35))
                 if rng.random() < keep * spec.get("fill", 0.8):
                     jx, jz = (rng.random() - 0.5) * step, (rng.random() - 0.5) * step
                     hit = tree.ray_cast(Vector((x + jx, front_y - 0.06, z + jz)), Vector((0, 1, 0)), 0.12)
@@ -276,7 +279,7 @@ def moustache(rest, body, rig, spec, skin):
     pos, rad = [], []
     for p, n, u in roots:
         side = 1.0 if p.x >= 0 else -1.0
-        d = (Vector((side * 0.55 * abs(u), 0, -1.0)) + n * 0.5).normalized()
+        d = (Vector((side * 0.55 * abs(u), 0, -1.0)) + n * spec.get("stand_out", 0.5)).normalized()
         length = spec.get("length", 0.008) * (0.6 + 0.6 * rng.random())
         q = p.copy()
         for s in range(seg):
@@ -359,10 +362,10 @@ def cloak(pts, rig, spec, height):
     phases = [rng.random() * math.tau for _ in range(4)]
     sector = math.radians(spec.get("sector", 14))
 
-    def outline(z, angles, use, margin):
+    def outline(z, angles, use, margin, slab):
         """Per-angle distance from the axis to the outside of the body slice at height z, plus a margin."""
         band = [(math.atan2(p.x, p.y - cy), math.hypot(p.x, p.y - cy))
-                for p, a in pts if abs(p.z - z) < 0.015 * height and use(p, a)]
+                for p, a in pts if abs(p.z - z) < slab and use(p, a)]
         if not band:
             return None
         out = []
@@ -394,12 +397,15 @@ def cloak(pts, rig, spec, height):
         hang = max(0.0, (armpit - z) / (armpit - bottom))
         wrap = wrap_at(z)
         angles = [-wrap + 2 * wrap * c / (cols - 1) for c in range(cols)]
+        # Over the shoulders measure a thin slice and lie close, so the cloak rests on them rather than forming a
+        # shelf above (a thick slice catches the shoulder plates from below); lower down a thicker slice is fine.
+        thin = spec.get("shoulder_slab", 0.005) * height
         if r == 0:
-            radii = outline(z, angles, lambda p, a: abs(p.x) < neck_half, 0.01)
+            radii = outline(z, angles, lambda p, a: abs(p.x) < neck_half, 0.008, thin)
         elif z >= armpit - ease:
-            radii = outline(z, angles, lambda p, a: True, m)
+            radii = outline(z, angles, lambda p, a: True, spec.get("shoulder_margin", 0.006), thin)
         else:
-            radii = outline(z, angles, lambda p, a: not a, m + spec.get("stand_off", 0.03))
+            radii = outline(z, angles, lambda p, a: not a, m + spec.get("stand_off", 0.03), 0.015 * height)
         radii = radii or prev
         if prev and z < armpit:  # hanging: never narrows going down, and flares a little
             radii = [max(x, pv * (1.0 + spec.get("flare", 0.12) / rows)) for x, pv in zip(radii, prev)]
