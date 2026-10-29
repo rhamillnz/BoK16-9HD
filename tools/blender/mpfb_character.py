@@ -111,7 +111,15 @@ def dress(objs):
     for c in spec.get("clothes", []):
         stem = c["asset"].split("/")[-1].replace(".mhclo", "")
         for o in by_type.get("Clothes", []):
-            if stem in o.name and "tint" in c:
+            if stem not in o.name:
+                continue
+            if c.get("hide"):  # only a last for a garment shaped over it
+                o.hide_render = True
+            if "material" in c:  # replace the asset's textured material with a plain one of ours
+                m = c["material"]
+                o.data.materials.clear()
+                o.data.materials.append(outfit.material(stem, m["kind"], m["color"], **m.get("overrides", {})))
+            elif "tint" in c:
                 tint(o, c["tint"], keep_luma=c.get("keep_luma", False), gain=c.get("gain", 1.0))
     for o in by_type.get("Eyes", []):
         if "eye_material" in spec:
@@ -130,19 +138,22 @@ def wear(by_type, height):
     if "moustache" in spec:
         outfit.moustache(rest, body, rig, spec["moustache"], skin)
     outfit.pose(rig, spec.get("pose", {}))
+    panels = []
+    if "tabard" in spec:
+        pts = outfit.posed_vertices(body, height)
+        panels = outfit.tabard_panels(pts, rig, spec["tabard"], height)
+        if spec["tabard"].get("emblem"):
+            target = panels[0]
+            img = os.path.join(os.path.dirname(SPEC_PATH), spec["tabard"]["emblem"]["image"])
+            outfit.emblem_decal(target, rig, spec["tabard"]["emblem"], height, img)
     if "cloak" in spec:
         pts = outfit.posed_vertices(body, height)
         for g in worn:
             if g.name in spec["cloak"].get("fit_over", []):
                 pts += outfit.posed_vertices(g, height)
+        for g in panels:  # the cloak hangs over the tabard too
+            pts += outfit.posed_vertices(g, height)
         outfit.cloak(pts, rig, spec["cloak"], height)
-    if "tabard" in spec:
-        pts = outfit.posed_vertices(body, height)
-        outfit.tabard_panels(pts, rig, spec["tabard"], height)
-        if spec["tabard"].get("emblem"):
-            target = next(g for g in worn if g.name == spec["tabard"].get("over", "tabard"))
-            img = os.path.join(os.path.dirname(SPEC_PATH), spec["tabard"]["emblem"]["image"])
-            outfit.emblem_decal(target, rig, spec["tabard"]["emblem"], height, img)
     for w in spec.get("weapons", []):
         outfit.sword_at_hip(rig, w, height, 1 if w.get("side", "left") == "left" else -1)
 

@@ -99,6 +99,67 @@ def trimmed_material(name, kind, color, trim_color, trim_width):
     return mat
 
 
+def add_tooling(mat, mesh, spec):
+    """Stamped leather: a diamond lattice of grooves laid out in the mesh's UVs (scaled so a diamond is spec cell
+    metres across whatever the UV density), darker and pressed in, with a stamp in the middle of each diamond."""
+    area3d = sum(p.area for p in mesh.polygons)
+    uv = mesh.uv_layers.active
+    area_uv = 0.0
+    for p in mesh.polygons:
+        pts = [uv.data[li].uv for li in p.loop_indices]
+        area_uv += abs(sum(a.x * b.y - b.x * a.y for a, b in zip(pts, pts[1:] + pts[:1]))) / 2
+    k = math.sqrt(area3d / max(area_uv, 1e-9)) / spec.get("cell", 0.018)
+    nt = mat.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+
+    def op(kind_, a, b=None):
+        m = nt.nodes.new("ShaderNodeMath")
+        m.operation = kind_
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                m.inputs[i].default_value = v
+            else:
+                nt.links.new(v, m.inputs[i])
+        return m.outputs[0]
+
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(tc.outputs["UV"], sep.inputs[0])
+    u, v = op("MULTIPLY", sep.outputs["X"], k), op("MULTIPLY", sep.outputs["Y"], k)
+    fa = op("ABSOLUTE", op("SUBTRACT", op("FRACT", op("ADD", u, v)), 0.5))  # 0.5 on the grooves, 0 mid-diamond
+    fb = op("ABSOLUTE", op("SUBTRACT", op("FRACT", op("SUBTRACT", u, v)), 0.5))
+    w = spec.get("groove", 0.07)
+    groove = op("MAXIMUM", op("SUBTRACT", op("MAXIMUM", fa, fb), 0.5 - w), 0.0)
+    groove = op("MINIMUM", op("DIVIDE", groove, w), 1.0)
+    # inside each diamond: a smaller diamond outline and a stamped centre
+    m_ = op("MAXIMUM", fa, fb)
+    ring = op("LESS_THAN", op("ABSOLUTE", op("SUBTRACT", m_, spec.get("ring", 0.27))), w * 0.45)
+    stamp = op("LESS_THAN", m_, spec.get("stamp", 0.07))
+    depth = op("MAXIMUM", groove, op("MULTIPLY", op("MAXIMUM", ring, stamp), 0.8))
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.invert = True
+    bump.inputs["Strength"].default_value = spec.get("strength", 0.8)
+    bump.inputs["Distance"].default_value = 0.0015
+    nt.links.new(depth, bump.inputs["Height"])
+    old = [l for l in nt.links if l.to_socket == bsdf.inputs["Normal"]]
+    if old:  # keep the leather grain under the tooling
+        nt.links.new(old[0].from_socket, bump.inputs["Normal"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    base = [l for l in nt.links if l.to_socket == bsdf.inputs["Base Color"]]
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.blend_type = "MULTIPLY"
+    nt.links.new(depth, mix.inputs["Factor"])
+    if base:
+        nt.links.new(base[0].from_socket, mix.inputs[6])
+    else:
+        mix.inputs[6].default_value = bsdf.inputs["Base Color"].default_value
+    mix.inputs[7].default_value = (*([spec.get("darken", 0.4)] * 3), 1.0)
+    nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
+
+
 # ---- Rest-pose body ----------------------------------------------------------------------------------------
 
 
@@ -219,6 +280,8 @@ def garment(rest, body, rig, part, height, skin, covered):
         if flare and v.co.z < flare["from"] * height:
             extra = flare["amount"] * min(1.0, (flare["from"] * height - v.co.z) / (flare["depth"] * height))
         v.co += v.normal * (off + extra)
+    if part.get("last"):
+        _onto_last(bm, part["last"])
     if part.get("smooth_bones"):
         # Boots and the like: melt toes and heel detail into one shape.
         dl = bm.verts.layers.deform.active
@@ -240,6 +303,8 @@ def garment(rest, body, rig, part, height, skin, covered):
     ob = _new_object(part["name"], mesh, rig, body)
     ob.data.materials.clear()
     ob.data.materials.append(material(part["name"], part["kind"], part["color"], **part.get("material", {})))
+    if part.get("tooling"):
+        add_tooling(ob.data.materials[0], mesh, part["tooling"])
     sol = ob.modifiers.new("Thickness", "SOLIDIFY")
     sol.thickness = part.get("thickness", 0.002)
     sol.offset = 1.0
@@ -250,12 +315,52 @@ def garment(rest, body, rig, part, height, skin, covered):
     return ob
 
 
+def _onto_last(bm, spec):
+    """Shape the foot of a boot onto a shoe worn under it (used as a cobbler's last), so the boot has the shoe's
+    smooth toe instead of the body's toes. Vertices below the top of the shoe move onto its surface, blending back
+    to the leg over spec blend metres."""
+    shoes = [o for o in bpy.data.objects if o.type == "MESH" and spec["object"] in o.name]
+    if not shoes:
+        print(f"  no last {spec['object']}")
+        return
+    dg = bpy.context.evaluated_depsgraph_get()
+    off, blend = spec.get("offset", 0.003), spec.get("blend", 0.03)
+    for shoe in shoes:
+        ev = shoe.evaluated_get(dg)
+        mw = shoe.matrix_world
+        inv = mw.inverted()
+        tree = BVHTree.FromObject(shoe, dg)
+        top = spec.get("top") or max((mw @ v.co).z for v in ev.data.vertices)
+        xs = [(mw @ v.co).x for v in ev.data.vertices]
+        lo, hi = min(xs), max(xs)
+        def snap(v, k):
+            loc, n, _, _ = tree.find_nearest(inv @ v.co)
+            if loc is not None:
+                v.co = v.co.lerp(mw @ loc + (mw.to_3x3() @ n).normalized() * off, k)
+
+        near = [v for v in bm.verts if v.co.z < top and lo - 0.05 < v.co.x < hi + 0.05]
+        weight = {v: min(1.0, (top - v.co.z) / blend) for v in near}
+        for v in near:
+            snap(v, weight[v])
+        # Many body vertices (the toes) land on the same few spots of the shoe: relax them over its surface.
+        inner = [v for v in near if weight[v] >= 1.0]
+        for _ in range(spec.get("relax", 8)):
+            bmesh.ops.smooth_vert(bm, verts=inner, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+            for v in inner:
+                snap(v, 1.0)
+        print(f"  {len(near)} boot vertices shaped onto {shoe.name} (top {top:.3f} m)")
+
+
 def trim_part(rest, body, rig, part, cov):
     """A metallic band along the garment's edges: the strip of the garment within a little of its cut line, pushed
     out just past the cloth so it reads as piping or edging."""
     t = part["trim"]
     width = t.get("width", 0.25)  # in coverage units: bone weight, or 1 per 4 cm of a height limit
-    strip = [min(c, width - c) for c in cov]
+    if t.get("top_only"):  # only along the upper hem (boot tops): measured down from zmax
+        zmax = part["zmax"] * (max(v.co.z for v in rest.vertices) - min(v.co.z for v in rest.vertices))
+        strip = [min(c, width - (zmax - v.co.z) * 25.0) for c, v in zip(cov, rest.vertices)]
+    else:
+        strip = [min(c, width - c) for c in cov]
     mesh = rest.copy()
     mesh.name = part["name"] + "_trim"
     bm = bmesh.new()
@@ -270,7 +375,8 @@ def trim_part(rest, body, rig, part, cov):
         poly.use_smooth = True
     ob = _new_object(part["name"] + "_trim", mesh, rig, body)
     ob.data.materials.clear()
-    ob.data.materials.append(_material(part["name"] + "_trim", t.get("color", (0.8, 0.8, 0.82)), rough=0.32, metal=1.0))
+    ob.data.materials.append(_material(part["name"] + "_trim", t.get("color", (0.8, 0.8, 0.82)),
+                                       rough=t.get("rough", 0.32), metal=t.get("metal", 1.0)))
     sol = ob.modifiers.new("Thickness", "SOLIDIFY")
     sol.thickness = t.get("thickness", 0.0025)
     sol.offset = 1.0
@@ -330,10 +436,11 @@ def moustache(rest, body, rig, spec, skin):
     while x <= half * width:
         top = lip_top(x)
         u = x / half
-        if top is not None:
+        if spec.get("straight", False):
+            # Never onto the red of the lip; past the mouth corners (no lip below) the arch carries on down.
             base = peak + gap - spec.get("droop", 0.0) * u * u
-            if spec.get("straight", False):
-                top = max(base, top + gap) - gap
+            top = (max(base, top + gap) if top is not None else base) - gap
+        if top is not None:
             band = reach * max(0.05, 1.0 - spec.get("taper", 0.6) * u * u)
             z = top + gap
             while z < top + gap + band:
@@ -354,7 +461,7 @@ def moustache(rest, body, rig, spec, skin):
     pos, rad = [], []
     for p, n, u in roots:
         side = 1.0 if p.x >= 0 else -1.0
-        d = (Vector((side * 0.55 * abs(u), 0, -1.0)) + n * spec.get("stand_out", 0.5)).normalized()
+        d = (Vector((side * spec.get("splay", 0.55) * abs(u), 0, -1.0)) + n * spec.get("stand_out", 0.5)).normalized()
         length = spec.get("length", 0.008) * (0.6 + 0.6 * rng.random())
         q = p.copy()
         for s in range(seg):
@@ -560,35 +667,70 @@ def cloak(pts, rig, spec, height):
 
 
 def tabard_panels(pts, rig, spec, height):
-    """Front and back panels of a tabard hanging from the waist: each row sits just off the front (or back) of the
-    torso and hips, never moving back in as it goes down, so below the hips it falls straight past the legs."""
+    """A tabard in one piece: a front and a back panel from the shoulders to the thighs, open at the sides, with a
+    scooped neck. Each column of the panel follows the outside of the torso (so it lies on the chest and is drawn in
+    at the belt), then below the belt falls straight, never moving back in toward the legs.
+
+    pts: (position, is_arm) of the posed body; arms are ignored. Returns [front, back]."""
     top, bottom = spec["top"] * height, spec["bottom"] * height
-    half_w = spec.get("half_width", 0.16) * height / 1.77
-    rows, cols = 24, 18
+    belt = spec.get("belt", 0.596) * height
+    half_w = spec.get("half_width", 0.15) * height / 1.77
+    neck_w = spec.get("neck_half_width", 0.075) * height / 1.77
+    scoop = spec.get("neck_scoop", 0.06) * height / 1.77
+    rows, cols = spec.get("rows", 48), spec.get("cols", 22)
+    off = spec.get("offset", 0.028)
     torso = [p for p, a in pts if not a]
-    mat = trimmed_material("tabard_panel", "cloth", spec["color"], spec.get("trim", (0.8, 0.8, 0.82)),
-                           spec.get("trim_width", 0.05))
+    slab = 0.012 * height
+    bins = {}
+    for p in torso:
+        bins.setdefault(int(p.z / slab), []).append(p)
+    mat = trimmed_material("tabard", "cloth", spec["color"], spec.get("trim", (0.8, 0.8, 0.82)),
+                           spec.get("trim_width", 0.04))
+    xs = [-1.0 + 2.0 * c / (cols - 1) for c in range(cols)]
+
+    def col_top(xn):
+        x = xn * half_w
+        return top - (scoop * (1.0 - (x / neck_w) ** 2) if abs(x) < neck_w else 0.0)
+
     made = []
     for side in (-1.0, 1.0):  # -1 front (faces -Y), +1 back
-        verts, uvs = [], []
-        prev = None
+        grid = []  # grid[r][c] = (x, y, z)
         for r in range(rows):
             t = r / (rows - 1)
-            z = top + (bottom - top) * t
-            w = half_w * (1.0 + spec.get("flare", 0.12) * t)
-            band = [p for p in torso if abs(p.z - z) < 0.015 * height and abs(p.x) < w]
-            if band:
-                edge = (min if side < 0 else max)(p.y for p in band) + side * spec.get("offset", 0.025)
-            else:
-                edge = prev
-            if prev is not None:
-                edge = min(edge, prev) if side < 0 else max(edge, prev)
-            prev = edge
+            row = []
+            for xn in xs:
+                z = col_top(xn) + (bottom - col_top(xn)) * t
+                w = half_w * (1.0 + spec.get("flare", 0.12) * max(0.0, (belt - z) / (belt - bottom)))
+                x = xn * w
+                near = [p for k in (int(z / slab) - 1, int(z / slab), int(z / slab) + 1) for p in bins.get(k, [])
+                        if abs(p.z - z) < slab and abs(p.x - x) < 0.025]
+                y = (min if side < 0 else max)(p.y for p in near) + side * off if near else None
+                row.append([x, y, z])
+            grid.append(row)
+        # fill holes from the neighbours in the row, then the row above
+        for r, row in enumerate(grid):
+            for c, q in enumerate(row):
+                if q[1] is None:
+                    vals = [o[1] for o in row if o[1] is not None]
+                    q[1] = (min(vals) if side < 0 else max(vals)) if vals else grid[r - 1][c][1]
+        # cloth bridges hollows: smooth across and down a few times
+        for _ in range(spec.get("smooth", 4)):
+            for row in grid:
+                ys = [q[1] for q in row]
+                for c in range(cols):
+                    row[c][1] = (ys[max(c - 1, 0)] + 2 * ys[c] + ys[min(c + 1, cols - 1)]) / 4
             for c in range(cols):
-                x = -w + 2 * w * c / (cols - 1)
-                curve = side * 0.015 * (1 - (x / w) ** 2)  # a little rounded across, like cloth over the body
-                verts.append(Vector((x, edge + curve, z)))
-                uvs.append((c / (cols - 1), 1.0 - t))
+                ys = [grid[r][c][1] for r in range(rows)]
+                for r in range(rows):
+                    grid[r][c][1] = (ys[max(r - 1, 0)] + 2 * ys[r] + ys[min(r + 1, rows - 1)]) / 4
+        # below the belt it hangs: never back toward the body
+        for c in range(cols):
+            for r in range(1, rows):
+                if grid[r][c][2] < belt:
+                    a_, b_ = grid[r][c][1], grid[r - 1][c][1]
+                    grid[r][c][1] = min(a_, b_) if side < 0 else max(a_, b_)
+        verts = [Vector(q) for row in grid for q in row]
+        uvs = [(c / (cols - 1), 1.0 - r / (rows - 1)) for r in range(rows) for c in range(cols)]
         faces = [(r * cols + c, r * cols + c + 1, (r + 1) * cols + c + 1, (r + 1) * cols + c)
                  for r in range(rows - 1) for c in range(cols - 1)]
         if side > 0:
@@ -607,9 +749,9 @@ def tabard_panels(pts, rig, spec, height):
         sol.thickness = 0.003
         sub = ob.modifiers.new("Subdivision", "SUBSURF")
         sub.levels, sub.render_levels = 1, 2
-        _parent_to_bone(ob, rig, spec.get("bone", "root"))
+        _parent_to_bone(ob, rig, spec.get("bone", "spine03"))
         made.append(ob)
-    print(f"  tabard panels from {top:.2f} m to {bottom:.2f} m")
+    print(f"  tabard from {top:.2f} m to {bottom:.2f} m, belted at {belt:.2f} m")
     return made
 
 
@@ -624,10 +766,22 @@ def emblem_decal(target, rig, spec, height, image_path):
     sw = ob.modifiers.new("Onto garment", "SHRINKWRAP")
     sw.target = target
     sw.wrap_method = "PROJECT"
-    sw.use_project_y = True
+    sw.use_project_z = True  # the grid's own normal, which faces the garment
     sw.use_negative_direction = True
     sw.use_positive_direction = True
     sw.offset = spec.get("lift", 0.002)
+    # Keep only the part of the grid that landed on the garment (the rest would float where it started).
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(ob.evaluated_get(dg), depsgraph=dg)
+    ob.modifiers.clear()
+    old_mesh, ob.data = ob.data, mesh
+    bpy.data.meshes.remove(old_mesh)
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if (ob.matrix_world @ v.co).y < -0.25], context="VERTS")
+    bm.to_mesh(mesh)
+    bm.free()
     mat = bpy.data.materials.new("emblem")
     mat.use_nodes = True
     nt = mat.node_tree
