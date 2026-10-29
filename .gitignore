@@ -22,3 +22,6 @@ tools/upscale/models/
 # Textures derived from third-party packs (regenerate with tools/upscale/green_leaves.py)
 art/derived/
 __pycache__/
+
+# Character renders and .blend builds (regenerate with tools/blender/mpfb_character.py)
+art/characters/*/renders/

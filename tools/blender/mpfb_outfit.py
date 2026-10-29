@@ -1,0 +1,544 @@
+"""Clothing, facial hair, cloak, weapons and posing for MPFB characters (used by mpfb_character.py).
+
+Garments are cut from the character's own body mesh and pushed out along the normals, so they fit exactly, keep
+the body's skin weights and move with the rig. The cut follows the zero line of a smooth coverage value (the summed
+skin weights of the garment's bones, limited by soft heights), so hems are clean curves. Heights in the spec are
+fractions of the character's height.
+"""
+import fnmatch
+import math
+import random
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+# ---- Materials ---------------------------------------------------------------------------------------------
+
+
+def _material(name, color, *, rough=0.6, metal=0.0, sheen=0.0, bump=0.0, bump_scale=180.0, coat=0.0):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+    bsdf.inputs["Roughness"].default_value = rough
+    bsdf.inputs["Metallic"].default_value = metal
+    bsdf.inputs["Sheen Weight"].default_value = sheen
+    bsdf.inputs["Coat Weight"].default_value = coat
+    if bump > 0:
+        coord = nt.nodes.new("ShaderNodeTexCoord")
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = bump_scale
+        noise.inputs["Detail"].default_value = 8.0
+        nt.links.new(coord.outputs["Object"], noise.inputs["Vector"])
+        b = nt.nodes.new("ShaderNodeBump")
+        b.inputs["Strength"].default_value = bump
+        b.inputs["Distance"].default_value = 0.002
+        nt.links.new(noise.outputs["Fac"], b.inputs["Height"])
+        nt.links.new(b.outputs["Normal"], bsdf.inputs["Normal"])
+        # A little colour variation from the same noise so flat cloth does not read as plastic.
+        mix = nt.nodes.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        mix.blend_type = "MULTIPLY"
+        mix.inputs["Factor"].default_value = 0.25
+        mix.inputs[6].default_value = (*color, 1.0)
+        nt.links.new(noise.outputs["Color"], mix.inputs[7])
+        nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
+    return mat
+
+
+MATERIAL_KINDS = {
+    "cloth": dict(rough=0.8, sheen=0.1, bump=0.15, bump_scale=420.0),
+    "wool": dict(rough=0.95, sheen=0.3, bump=0.3, bump_scale=160.0),
+    "leather": dict(rough=0.68, bump=0.3, bump_scale=90.0, coat=0.05),
+    "steel": dict(rough=0.28, metal=1.0, bump=0.05, bump_scale=40.0),
+    "fur": dict(rough=1.0, sheen=0.5, bump=1.0, bump_scale=600.0),
+}
+
+
+def material(name, kind, color):
+    return _material(name, color, **MATERIAL_KINDS[kind])
+
+
+# ---- Rest-pose body ----------------------------------------------------------------------------------------
+
+
+def rest_body_mesh(body):
+    """The body with its shape keys applied, unposed and unsubdivided, vertex for vertex the same as the body
+    (helper geometry included, so indices match the body's when hiding skin under clothes)."""
+    disabled = []
+    for m in body.modifiers:
+        if m.show_viewport:
+            m.show_viewport = False
+            disabled.append(m)
+    dg = bpy.context.evaluated_depsgraph_get()
+    evaluated = bpy.data.meshes.new_from_object(body.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+    for m in disabled:
+        m.show_viewport = True
+    # Drop the copied shape keys: with keys present Blender draws the key positions, not the edited vertices.
+    bm = bmesh.new()
+    bm.from_mesh(evaluated)
+    for layer in list(bm.verts.layers.shape.values()):
+        bm.verts.layers.shape.remove(layer)
+    mesh = bpy.data.meshes.new("rest_body")
+    bm.to_mesh(mesh)
+    bm.free()
+    bpy.data.meshes.remove(evaluated)
+    return mesh
+
+
+def skin_mask(rest, body):
+    """True for real skin vertices (MakeHuman's 'body' group), False for helper geometry."""
+    gi = body.vertex_groups["body"].index
+    return [any(g.group == gi and g.weight > 0.5 for g in v.groups) for v in rest.vertices]
+
+
+def _new_object(name, mesh, rig, groups_from):
+    ob = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(ob)
+    for g in groups_from.vertex_groups:
+        ob.vertex_groups.new(name=g.name)
+    ob.parent = rig
+    arm = ob.modifiers.new("Armature", "ARMATURE")
+    arm.object = rig
+    return ob
+
+
+def coverage(rest, body, rig, part, height, skin):
+    """Signed coverage per vertex, > 0 inside the garment."""
+    names = [g.name for g in body.vertex_groups]
+    deform = {b.name for b in rig.data.bones}
+
+    def wanted(n):
+        return (n in deform and any(fnmatch.fnmatch(n, p) for p in part["bones"])
+                and not any(fnmatch.fnmatch(n, p) for p in part.get("exclude", [])))
+
+    want = [wanted(n) or n in part.get("include_groups", []) for n in names]
+    zmin = part.get("zmin", -1.0) * height
+    zmax = part.get("zmax", 2.0) * height
+    out = []
+    for i, v in enumerate(rest.vertices):
+        if not skin[i]:
+            out.append(-1.0)
+            continue
+        w = sum(g.weight for g in v.groups if want[g.group])
+        out.append(min(w - part.get("threshold", 0.5), (v.co.z - zmin) * 25.0, (zmax - v.co.z) * 25.0))
+    return out
+
+
+def iso_cut(bm, values):
+    """Cut the mesh along the zero line of a per-vertex value and keep the positive side."""
+    lay = bm.verts.layers.float.new("cut")
+    bm.verts.ensure_lookup_table()
+    for v in bm.verts:
+        v[lay] = values[v.index]
+    made = set()
+    for e in list(bm.edges):
+        a, b = e.verts
+        sa, sb = a[lay], b[lay]
+        if (sa < 0) != (sb < 0):
+            _, nv = bmesh.utils.edge_split(e, a, sa / (sa - sb))
+            nv[lay] = 0.0
+            made.add(nv)
+    for f in list(bm.faces):
+        zs = [v for v in f.verts if v in made]
+        if len(zs) == 2 and not any(e.other_vert(zs[0]) == zs[1] for e in zs[0].link_edges):
+            bmesh.ops.connect_verts(bm, verts=zs)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if v[lay] < 0], context="VERTS")
+    # Relax the new edge along itself so it reads as a hem, not a polyline.
+    edge = [v for v in bm.verts if v.is_boundary]
+    for _ in range(4):
+        moves = {}
+        for v in edge:
+            nb = [e.other_vert(v) for e in v.link_edges if e.is_boundary]
+            if len(nb) == 2:
+                moves[v] = v.co * 0.5 + (nb[0].co + nb[1].co) * 0.25
+        for v, co in moves.items():
+            v.co = co
+
+
+def garment(rest, body, rig, part, height, skin, covered):
+    cov = coverage(rest, body, rig, part, height, skin)
+    for i, c in enumerate(cov):
+        if c > part.get("hide_margin", 0.12):
+            covered.add(i)
+    if part.get("hide_bones"):
+        hid = coverage(rest, body, rig, {"bones": part["hide_bones"]}, height, skin)
+        covered.update(i for i, c in enumerate(hid) if c > 0)
+    mesh = rest.copy()
+    mesh.name = part["name"]
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    iso_cut(bm, cov)
+    bm.normal_update()
+    off = part["offset"]
+    flare = part.get("flare")
+    for v in bm.verts:
+        extra = 0.0
+        if flare and v.co.z < flare["from"] * height:
+            extra = flare["amount"] * min(1.0, (flare["from"] * height - v.co.z) / (flare["depth"] * height))
+        v.co += v.normal * (off + extra)
+    if part.get("smooth_bones"):
+        # Boots and the like: melt toes and heel detail into one shape.
+        dl = bm.verts.layers.deform.active
+        idx = [g.index for g in body.vertex_groups if any(fnmatch.fnmatch(g.name, p) for p in part["smooth_bones"])]
+        soft = [v for v in bm.verts if dl and sum(v[dl].get(i, 0.0) for i in idx) > 0.3]
+        for _ in range(part.get("smooth_iterations", 25)):
+            bmesh.ops.smooth_vert(bm, verts=soft, factor=0.6, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+        bm.normal_update()
+        for v in soft:
+            v.co += v.normal * part.get("smooth_inflate", 0.004)
+        if part.get("sole"):
+            for v in bm.verts:
+                if v.co.z < part["sole"]:
+                    v.co.z = 0.0
+    bm.to_mesh(mesh)
+    bm.free()
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    ob = _new_object(part["name"], mesh, rig, body)
+    ob.data.materials.clear()
+    ob.data.materials.append(material(part["name"], part["kind"], part["color"]))
+    sol = ob.modifiers.new("Thickness", "SOLIDIFY")
+    sol.thickness = part.get("thickness", 0.002)
+    sol.offset = 1.0
+    ob.modifiers.move(ob.modifiers.find("Thickness"), 0)
+    sub = ob.modifiers.new("Subdivision", "SUBSURF")
+    sub.levels, sub.render_levels = 1, 2
+    print(f"  garment {part['name']}: {len(mesh.vertices)} verts")
+    return ob
+
+
+def hide_covered_skin(body, covered):
+    """Mask the skin under clothes so it cannot poke through when the body bends."""
+    g = body.vertex_groups.new(name="covered_by_clothes")
+    g.add(sorted(covered), 1.0, "REPLACE")
+    m = body.modifiers.new("Hide under clothes", "MASK")
+    m.vertex_group = g.name
+    m.invert_vertex_group = True
+    arm = body.modifiers.find("Armature")
+    body.modifiers.move(body.modifiers.find(m.name), arm + 1 if arm >= 0 else 0)
+
+
+# ---- Moustache ---------------------------------------------------------------------------------------------
+
+
+def moustache(rest, body, rig, spec, skin):
+    """Short hair curves rooted evenly over the band of skin above the upper lip (ray cast from a fine grid in
+    front of the face), following the lip line and thinning toward the corners and the top edge."""
+    names = [g.name for g in body.vertex_groups]
+    lips = names.index("lips")
+    lip_pts = [v.co.copy() for v in rest.vertices if any(g.group == lips and g.weight > 0.5 for g in v.groups)]
+    half = max(abs(p.x) for p in lip_pts)
+    front_y = min(p.y for p in lip_pts)
+    bins = {}
+    for p in lip_pts:
+        k = round(p.x / 0.003)
+        bins[k] = max(bins.get(k, -9), p.z)
+
+    def lip_top(x):
+        k = round(x / 0.003)
+        for d in (0, 1, -1, 2, -2, 3, -3):
+            if k + d in bins:
+                return bins[k + d]
+        return None
+
+    verts = [v.co for v in rest.vertices]
+    polys = [list(p.vertices) for p in rest.polygons if all(skin[i] for i in p.vertices)]
+    tree = BVHTree.FromPolygons(verts, polys)
+    rng = random.Random(3)
+    step = spec.get("spacing", 0.00032)
+    reach = spec.get("height", 0.009)
+    width = spec.get("width", 1.04)
+    roots = []
+    x = -half * width
+    while x <= half * width:
+        top = lip_top(x)
+        u = x / half
+        if top is not None:
+            band = reach * max(0.05, 1.0 - 0.6 * u * u)
+            z = top + 0.0008
+            while z < top + band:
+                keep = (1.0 - 0.45 * abs(u) ** 2) * (1.0 - 0.5 * ((z - top) / band) ** 2)
+                if rng.random() < keep * spec.get("fill", 0.8):
+                    jx, jz = (rng.random() - 0.5) * step, (rng.random() - 0.5) * step
+                    hit = tree.ray_cast(Vector((x + jx, front_y - 0.06, z + jz)), Vector((0, 1, 0)), 0.12)
+                    if hit[0] is not None:
+                        n = hit[1] if hit[1].y < 0 else -hit[1]
+                        roots.append((hit[0] - n * 0.0004, n, u))
+                z += step
+        x += step
+    seg = 5
+    cv = bpy.data.hair_curves.new("moustache")
+    cv.add_curves([seg] * len(roots))
+    pos, rad = [], []
+    for p, n, u in roots:
+        side = 1.0 if p.x >= 0 else -1.0
+        d = (Vector((side * 0.55 * abs(u), 0, -1.0)) + n * 0.5).normalized()
+        length = spec.get("length", 0.008) * (0.6 + 0.6 * rng.random())
+        q = p.copy()
+        for s in range(seg):
+            pos.extend(q)
+            rad.append(spec.get("radius", 0.00004) * (1.0 - 0.75 * s / (seg - 1)))
+            d = (d - n * 0.2).normalized()
+            q = q + d * (length / (seg - 1))
+    cv.attributes["position"].data.foreach_set("vector", pos)
+    if "radius" not in cv.attributes:
+        cv.attributes.new("radius", "FLOAT", "POINT")
+    cv.attributes["radius"].data.foreach_set("value", rad)
+    ob = bpy.data.objects.new("moustache", cv)
+    bpy.context.scene.collection.objects.link(ob)
+    _parent_to_bone(ob, rig, "head")
+    mat = bpy.data.materials.new("moustache_hair")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    for n in list(nt.nodes):
+        if n.type != "OUTPUT_MATERIAL":
+            nt.nodes.remove(n)
+    hair = nt.nodes.new("ShaderNodeBsdfHairPrincipled")
+    hair.parametrization = "MELANIN"
+    hair.inputs["Melanin"].default_value = spec.get("melanin", 0.6)
+    hair.inputs["Melanin Redness"].default_value = spec.get("redness", 0.75)
+    hair.inputs["Roughness"].default_value = 0.35
+    nt.links.new(hair.outputs[0], nt.nodes["Material Output"].inputs["Surface"])
+    cv.materials.append(mat)
+    print(f"  moustache: {len(roots)} hairs over {2 * half * 100:.1f} cm of lip")
+    return ob
+
+
+# ---- Cloak -------------------------------------------------------------------------------------------------
+
+
+def posed_vertices(ob, height, arm_patterns=("shoulder01*", "upperarm*", "lowerarm*", "wrist*", "finger*",
+                                             "metacarpal*")):
+    """World positions of an object's vertices posed by the rig (other modifiers off), each tagged True when the
+    vertex follows an arm bone. Helper geometry of the body is skipped."""
+    off = [m for m in ob.modifiers if m.type != "ARMATURE" and m.show_viewport]
+    for m in off:
+        m.show_viewport = False
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = ob.evaluated_get(dg)
+    names = [g.name for g in ob.vertex_groups]
+    arm = [any(fnmatch.fnmatch(n, p) for p in arm_patterns) for n in names]
+    body = ob.vertex_groups.get("body")
+    out = []
+    for v, ev_v in zip(ob.data.vertices, ev.data.vertices):
+        if body is not None and not any(g.group == body.index and g.weight > 0.5 for g in v.groups):
+            continue
+        w = sum(g.weight for g in v.groups if arm[g.group])
+        out.append((ev.matrix_world @ ev_v.co, w > 0.5))
+    for m in off:
+        m.show_viewport = True
+    return out
+
+
+def _bone_z(rig, name, tail=False):
+    b = rig.data.bones[name]
+    return (rig.matrix_world @ (b.tail_local if tail else b.head_local)).z
+
+
+def cloak(pts, rig, spec, height):
+    """A heavy cloak hung from the neck, built row by row around the posed body. Each row is the body's outline
+    seen from above, measured per angle (so broad shoulders and armour are fully wrapped, unlike an ellipse):
+    closed round the base of the neck, over the shoulders, then hanging from the shoulder points behind the arms,
+    never narrowing on the way down, with folds deepening toward the hem.
+
+    pts: (position, is_arm) of the posed body and the garments it lies over. Angles are measured round the body's
+    vertical axis with 0 at the middle of the back."""
+    top = _bone_z(rig, "neck01") + spec.get("neck_raise", 0.01)
+    armpit = _bone_z(rig, "upperarm01.L") - spec.get("armpit_drop", 0.07)
+    bottom = spec["bottom"] * height
+    ease = spec.get("ease", 0.12)
+    rows, cols = spec.get("rows", 70), spec.get("cols", 96)
+    upper = [p for p, _ in pts if p.z > armpit]
+    cy = sum(p.y for p in upper) / max(1, len(upper))
+    neck_half = 0.07 * height / 1.77
+    rng = random.Random(5)
+    phases = [rng.random() * math.tau for _ in range(4)]
+    sector = math.radians(spec.get("sector", 14))
+
+    def outline(z, angles, use, margin):
+        """Per-angle distance from the axis to the outside of the body slice at height z, plus a margin."""
+        band = [(math.atan2(p.x, p.y - cy), math.hypot(p.x, p.y - cy))
+                for p, a in pts if abs(p.z - z) < 0.015 * height and use(p, a)]
+        if not band:
+            return None
+        out = []
+        for ang in angles:
+            near = [r for t, r in band if abs((t - ang + math.pi) % math.tau - math.pi) < sector]
+            out.append(max(near) if near else 0.0)
+        # fill empty sectors and smooth round the row
+        best = max(out)
+        out = [o if o > 0 else best * 0.6 for o in out]
+        for _ in range(3):
+            out = [(out[max(i - 1, 0)] + 2 * out[i] + out[min(i + 1, len(out) - 1)]) / 4 for i in range(len(out))]
+        return [o + margin for o in out]
+
+    def wrap_at(z):
+        if z >= armpit:
+            k = min(1.0, 2.0 * (top - z) / max(1e-6, top - armpit))
+            w = spec.get("wrap_top", 150) + (spec.get("wrap_shoulder", 100) - spec.get("wrap_top", 150)) * k
+        else:
+            k = min(1.0, (armpit - z) / ease)
+            w = spec.get("wrap_shoulder", 100) + (spec.get("wrap", 78) - spec.get("wrap_shoulder", 100)) * k
+        return math.radians(w)
+
+    m = spec.get("margin", 0.018)
+    prev = None
+    grid = []
+    for r in range(rows):
+        t = r / (rows - 1)
+        z = top + (bottom - top) * t
+        hang = max(0.0, (armpit - z) / (armpit - bottom))
+        wrap = wrap_at(z)
+        angles = [-wrap + 2 * wrap * c / (cols - 1) for c in range(cols)]
+        if r == 0:
+            radii = outline(z, angles, lambda p, a: abs(p.x) < neck_half, 0.01)
+        elif z >= armpit - ease:
+            radii = outline(z, angles, lambda p, a: True, m)
+        else:
+            radii = outline(z, angles, lambda p, a: not a, m + spec.get("stand_off", 0.03))
+        radii = radii or prev
+        if prev and z < armpit:  # hanging: never narrows going down, and flares a little
+            radii = [max(x, pv * (1.0 + spec.get("flare", 0.12) / rows)) for x, pv in zip(radii, prev)]
+        prev = radii
+        row = []
+        for ang, rad in zip(angles, radii):
+            fold = 1.0 + spec.get("folds", 0.14) * hang ** 0.7 * (
+                0.55 * math.sin(ang * 6.0 + phases[0]) + 0.3 * math.sin(ang * 11.0 + phases[1])
+                + 0.15 * math.sin(ang * 19.0 + phases[3]))
+            zz = z - 0.03 * hang * (0.5 + 0.5 * math.sin(ang * 5.0 + phases[2]))  # uneven hem
+            row.append(Vector((math.sin(ang) * rad * fold, cy + math.cos(ang) * rad * fold, zz)))
+        grid.append(row)
+    mesh = bpy.data.meshes.new("cloak")
+    verts = [v for row in grid for v in row]
+    faces = [(r * cols + c, r * cols + c + 1, (r + 1) * cols + c + 1, (r + 1) * cols + c)
+             for r in range(rows - 1) for c in range(cols - 1)]
+    mesh.from_pydata(verts, [], faces)
+    for p in mesh.polygons:
+        p.use_smooth = True
+    ob = bpy.data.objects.new("cloak", mesh)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.data.materials.append(material("cloak", "wool", spec["color"]))
+    smooth = ob.modifiers.new("Smooth", "SMOOTH")
+    smooth.factor, smooth.iterations = 0.5, 3
+    sol = ob.modifiers.new("Thickness", "SOLIDIFY")
+    sol.thickness = spec.get("thickness", 0.008)
+    sol.offset = 1.0
+    sub = ob.modifiers.new("Subdivision", "SUBSURF")
+    sub.levels, sub.render_levels = 1, 2
+    _parent_to_bone(ob, rig, spec.get("bone", "spine01"))
+    if spec.get("fur"):
+        neck = grid[0]
+        curve = bpy.data.curves.new("fur_collar", "CURVE")
+        curve.dimensions = "3D"
+        curve.bevel_depth = spec["fur"].get("thickness", 0.022)
+        curve.bevel_resolution = 4
+        curve.use_fill_caps = True
+        sp = curve.splines.new("NURBS")
+        sp.points.add(len(neck) - 1)
+        grow = spec["fur"].get("thickness", 0.022) * 0.8
+        for i, v in enumerate(neck):
+            d = Vector((v.x, v.y - cy, 0)).normalized()
+            sp.points[i].co = (v.x + d.x * grow, v.y + d.y * grow, v.z - 0.005, 1.0)
+        sp.use_endpoint_u = True
+        sp.order_u = 4
+        fur = bpy.data.objects.new("fur_collar", curve)
+        bpy.context.scene.collection.objects.link(fur)
+        fur.data.materials.append(material("fur", "fur", spec["fur"]["color"]))
+        _parent_to_bone(fur, rig, spec.get("bone", "spine01"))
+    print(f"  cloak: {len(verts)} verts from {top:.2f} m to {bottom:.2f} m (armpit {armpit:.2f} m)")
+    return ob
+
+
+# ---- Weapons -----------------------------------------------------------------------------------------------
+
+
+def _prim(kind, name, mat, **kw):
+    getattr(bpy.ops.mesh, f"primitive_{kind}_add")(**kw)
+    ob = bpy.context.object
+    ob.name = name
+    ob.data.materials.append(mat)
+    for p in ob.data.polygons:
+        p.use_smooth = True
+    return ob
+
+
+def sword_at_hip(rig, spec, height, side):
+    """A sheathed rapier or dagger hanging from the belt: scabbard, grip, guard (swept ring) and pommel."""
+    steel = material("steel", "steel", (0.62, 0.62, 0.6))
+    leather = material(f"scabbard_{spec['kind']}", "leather", spec.get("scabbard", (0.09, 0.05, 0.03)))
+    grip_mat = material("grip", "leather", (0.05, 0.03, 0.02))
+    brass = _material("brass", (0.65, 0.45, 0.2), rough=0.35, metal=1.0)
+    blade = spec["blade"]
+    width = spec.get("width", 0.017)
+    grip = spec.get("grip", 0.11)
+    parts = []
+    # Built along -Z from the hilt at the origin, then tilted back and placed at the hip.
+    parts.append(_prim("cylinder", "scabbard", leather, radius=width, depth=blade, location=(0, 0, -blade / 2),
+                       vertices=16))
+    parts[-1].scale = (1.0, 0.55, 1.0)
+    parts.append(_prim("cylinder", "chape", brass, radius=width * 1.05, depth=0.05, location=(0, 0, -blade + 0.025),
+                       vertices=16))
+    parts[-1].scale = (1.0, 0.6, 1.0)
+    parts.append(_prim("cylinder", "grip", grip_mat, radius=0.013, depth=grip, location=(0, 0, grip / 2 + 0.01),
+                       vertices=12))
+    parts.append(_prim("uv_sphere", "pommel", steel, radius=0.022, location=(0, 0, grip + 0.025), segments=16,
+                       ring_count=10))
+    parts.append(_prim("cylinder", "quillons", steel, radius=0.006, depth=spec.get("guard", 0.2), location=(0, 0, 0.0),
+                       rotation=(0, math.pi / 2, 0), vertices=10))
+    if spec["kind"] == "rapier":
+        parts.append(_prim("torus", "ring", steel, major_radius=0.045, minor_radius=0.005,
+                           location=(0, -0.03, -0.005), rotation=(math.pi / 2 - 0.25, 0, 0)))
+        parts.append(_prim("torus", "knuckle_bow", steel, major_radius=0.07, minor_radius=0.005,
+                           location=(0, -0.045, 0.07), rotation=(0, math.pi / 2, 0)))
+        parts[-1].scale = (1.0, 0.65, 1.0)
+    bpy.ops.object.select_all(action="DESELECT")
+    for p in parts:
+        p.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]
+    bpy.ops.object.join()
+    ob = bpy.context.object
+    ob.name = spec["kind"]
+    bpy.context.scene.cursor.location = (0, 0, 0)
+    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+    ob.rotation_euler = (math.radians(spec.get("tilt", -30)), math.radians(-side * spec.get("splay", 8)), 0)
+    ob.location = Vector((side * spec.get("hip_x", 0.19) * height / 1.77, spec.get("hip_y", -0.02),
+                          spec.get("hip_z", 0.56) * height))
+    bpy.context.view_layer.update()
+    _parent_to_bone(ob, rig, "root")
+    print(f"  {spec['kind']} at the {'left' if side > 0 else 'right'} hip")
+    return ob
+
+
+# ---- Pose and helpers --------------------------------------------------------------------------------------
+
+
+def _parent_to_bone(ob, rig, bone):
+    world = ob.matrix_world.copy()
+    ob.parent = rig
+    ob.parent_type = "BONE"
+    ob.parent_bone = bone
+    bpy.context.view_layer.update()
+    ob.matrix_world = world
+
+
+def aim_bone(rig, name, world_dir):
+    """Rotate a pose bone about its head so its length points along world_dir (children follow)."""
+    bpy.context.view_layer.update()
+    pb = rig.pose.bones[name]
+    m = pb.matrix.copy()
+    cur = (m.to_3x3() @ Vector((0, 1, 0))).normalized()
+    want = (rig.matrix_world.inverted().to_3x3() @ Vector(world_dir)).normalized()
+    rot = cur.rotation_difference(want).to_matrix().to_4x4()
+    t = Matrix.Translation(m.translation)
+    pb.matrix = t @ rot @ t.inverted() @ m
+    bpy.context.view_layer.update()
+
+
+def pose(rig, spec):
+    for bone, d in spec.items():
+        if bone in rig.pose.bones:
+            aim_bone(rig, bone, d)
