@@ -253,7 +253,7 @@
     "length": 0.0058,
     "spacing": 0.00024,
     "fill": 0.95,
-    "radius": 5e-05,
+    "radius": 0.00005,
     "melanin": 0.6,
     "redness": 0.8,
     "width": 1.14,
@@ -390,11 +390,11 @@
       "muscularity": 0.4
     },
     "skin": {
-      "u": 0.45,
-      "v": 0.55,
+      "u": 0.35,
+      "v": 0.65,
       "roughness": 1.12,
       "show_top_underwear": false,
-      "face_texture": 7
+      "face_texture": 0
     },
     "clear_slots": [
       "Beard",
@@ -409,23 +409,28 @@
     },
     "hair_params": {
       "Hair": {
-        "Melanin": 0.72,
-        "Redness": 0.62
+        "Melanin": 0.76,
+        "Redness": 0.66
       },
       "Mustache": {
-        "Melanin": 0.8,
-        "Redness": 0.55
+        "Melanin": 0.78,
+        "Redness": 0.6
       },
       "Eyebrows": {
-        "Melanin": 0.86,
-        "Redness": 0.45
+        "Melanin": 0.8,
+        "Redness": 0.5
       }
     },
     "face_blend": [
       [
-        0.4,
-        "Mikel",
+        1.0,
+        "Orlando+Victor",
         "self"
+      ],
+      [
+        0.4,
+        "Orlando+Victor",
+        "Walter+Lorenzo"
       ]
     ],
     "outfit_dir": "C:/BoK16-9HD-Unreal/staging/characters/locklear/mh_outfit"
