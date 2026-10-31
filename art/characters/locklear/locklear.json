@@ -456,7 +456,7 @@
     "emblem": {
       "image": "emblem_eagle.png",
       "z": 0.715,
-      "size": 0.2,
+      "size": 0.22,
       "bone": "spine02"
     },
     "belt": 0.596,
