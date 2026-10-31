@@ -98,9 +98,23 @@ def make_mesh_final(ob):
         ob.matrix_parent_inverse = rig.matrix_world.inverted()
         ob.modifiers.new("Armature", "ARMATURE").object = rig
     if not ob.data.uv_layers:
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.01)
+        try:
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.01)
+        except RuntimeError as e:
+            # e.g. pieces converted from curves: fall back to a cylindrical projection round the body axis
+            print(f"  {ob.name}: smart UV project failed ({str(e)[:60]}), using a cylindrical projection")
+            if ob.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            me = ob.data
+            uv = me.uv_layers.new(name="UVMap")
+            zs = [v.co.z for v in me.vertices] or [0.0]
+            z0, z1 = min(zs), max(zs) + 1e-6
+            for loop in me.loops:
+                c = me.vertices[loop.vertex_index].co
+                uv.data[loop.index].uv = ((math.atan2(c.x, c.y) / math.tau) % 1.0, (c.z - z0) / (z1 - z0))
+            return
         bpy.ops.object.mode_set(mode="OBJECT")
     # bake into the first UV map only
     while len(ob.data.uv_layers) > 1:

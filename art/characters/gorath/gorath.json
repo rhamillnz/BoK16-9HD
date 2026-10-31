@@ -83,8 +83,8 @@
     0.032,
     0.03
   ],
-  "teeth": "teeth_base/teeth_base.mhclo",
-  "tongue": "tongue01/tongue01.mhclo",
+  "teeth": "",
+  "tongue": "",
   "beard": {
     "length": 0.0042,
     "density": 1100000.0,
@@ -541,7 +541,19 @@
       }
     },
     "face_conform": {
-      "mesh": "mh_ref/ref_head_mh.fbx"
+      "mesh": "mh_ref/ref_head_mh.fbx",
+      "settings": {
+        "iterations": 0,
+        "face_iterations": 10,
+        "face_icp_weight": [
+          60,
+          60
+        ],
+        "model_regularization": [
+          5,
+          5
+        ]
+      }
     }
   },
   "metahuman_outfit": {
@@ -578,7 +590,7 @@
       }
     },
     "ear_tips": {
-      "length": 0.022,
+      "length": 0.032,
       "back": 0.35,
       "out": 0.2,
       "cut": 0.45
@@ -630,6 +642,8 @@
       0.78,
       0.66,
       0.6
-    ]
+    ],
+    "photo_trim": 1.0,
+    "side_power": 8
   }
 }

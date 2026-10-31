@@ -1,7 +1,7 @@
 {
   "name": "owyn",
   "title": "Owyn Beleforte",
-  "notes": "Nineteen, average height, slightly soft noble build; boyish open face, rounder cheeks, fair skin, wide eyes; sandy light-brown hair in a low ponytail, clean-shaven. Blue-and-tan tunic and travel vest, heavy travel pack, wooden quarterstaff.",
+  "notes": "Nineteen, average height, slightly soft noble build; boyish open face, rounder cheeks, fair skin, wide eyes; sandy light-brown hair in a low ponytail, clean-shaven. Blue-and-tan tunic and travel vest, heavy travel pack, wooden quarterstaff. Look from the Gemini turnaround sheets in this folder (2026-10-31): sandy low ponytail, blue short-sleeved tunic over a cream long-sleeved shirt, tan canvas vest, belt pouches, pack with bedroll, staff.",
   "phenotype": {
     "gender": 1.0,
     "age": 0.37,
@@ -56,8 +56,8 @@
     0.32,
     0.18
   ],
-  "teeth": "teeth_base/teeth_base.mhclo",
-  "tongue": "tongue01/tongue01.mhclo",
+  "teeth": "",
+  "tongue": "",
   "pose": {
     "upperarm01.L": [
       0.14,
@@ -82,14 +82,14 @@
   },
   "outfit": [
     {
-      "name": "tunic",
+      "name": "shirt",
       "kind": "cloth",
       "color": [
-        0.035,
-        0.06,
-        0.15
+        0.5,
+        0.44,
+        0.34
       ],
-      "offset": 0.004,
+      "offset": 0.002,
       "bones": [
         "spine*",
         "breast*",
@@ -97,6 +97,26 @@
         "shoulder01*",
         "upperarm*",
         "lowerarm*",
+        "neck01"
+      ],
+      "zmin": 0.55,
+      "zmax": 0.86
+    },
+    {
+      "name": "tunic",
+      "kind": "cloth",
+      "color": [
+        0.03,
+        0.085,
+        0.2
+      ],
+      "offset": 0.007,
+      "bones": [
+        "spine*",
+        "breast*",
+        "clavicle*",
+        "shoulder01*",
+        "upperarm*",
         "neck01",
         "pelvis*",
         "upperleg01*"
@@ -108,8 +128,8 @@
       "name": "trousers",
       "kind": "cloth",
       "color": [
-        0.11,
-        0.085,
+        0.12,
+        0.09,
         0.06
       ],
       "offset": 0.003,
@@ -175,11 +195,11 @@
     },
     {
       "name": "vest",
-      "kind": "leather",
+      "kind": "cloth",
       "color": [
-        0.2,
-        0.135,
-        0.07
+        0.3,
+        0.23,
+        0.13
       ],
       "offset": 0.011,
       "thickness": 0.003,
@@ -255,9 +275,15 @@
         0.36
       ],
       "color": [
-        0.2,
+        0.12,
+        0.07,
+        0.035
+      ],
+      "bedroll": true,
+      "roll_color": [
         0.13,
-        0.07
+        0.14,
+        0.09
       ]
     },
     {
@@ -307,6 +333,28 @@
         "Melanin": 0.5,
         "Redness": 0.3
       }
+    },
+    "face_conform": {
+      "mesh": "mh_ref/ref_head_mh.fbx",
+      "settings": {
+        "iterations": 0,
+        "face_iterations": 10,
+        "face_icp_weight": [
+          60,
+          60
+        ],
+        "model_regularization": [
+          5,
+          5
+        ]
+      }
+    },
+    "eyes": {
+      "primary_color_u": 0.12,
+      "primary_color_v": 0.55,
+      "secondary_color_u": 0.15,
+      "secondary_color_v": 0.45,
+      "saturation": 1.0
     }
   },
   "metahuman_outfit": {
@@ -331,5 +379,20 @@
       }
     ],
     "shoe_cut": 0.065
+  },
+  "face_fit": {
+    "dir": "ref/head",
+    "beard": 1.0,
+    "reach": 0.006,
+    "falloff": 0.02,
+    "smooth": 15,
+    "rbf_smooth": 0.05,
+    "tan_for_match": [
+      0.97,
+      0.88,
+      0.82
+    ],
+    "photo_trim": 1.0,
+    "side_power": 8
   }
 }

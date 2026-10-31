@@ -243,9 +243,16 @@ def ear_tips(face, rig, spec):
     head_z = (rig.matrix_world @ rig.data.bones["head"].head_local).z
     co = [mw @ v.co for v in face.data.vertices]
     skin = {i for p in face.data.polygons if p.material_index == 0 for i in p.vertices}
-    band = [i for i in skin if head_z - 0.02 < co[i].z < head_z + 0.13]
-    reach = max(abs(co[i].x) for i in band)
-    ear = [i for i in band if abs(co[i].x) > reach - spec.get("ear_depth", 0.022)]
+    known = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mh_ear_vertices.json")
+    ear = None
+    if os.path.exists(known):  # ear vertices recorded from a stock face (mh_ear_indices.py); same topology here
+        rec = json.load(open(known))
+        if rec["count"] == len(co):
+            ear = [i for i in rec["ear"] if i in skin]
+    if not ear:
+        band = [i for i in skin if head_z - 0.02 < co[i].z < head_z + 0.13]
+        reach = max(abs(co[i].x) for i in band)
+        ear = [i for i in band if abs(co[i].x) > reach - spec.get("ear_depth", 0.022)]
     zs = sorted(co[i].z for i in ear)
     cut = zs[int(len(zs) * spec.get("cut", 0.45))]
     top = zs[-1]

@@ -310,7 +310,7 @@ def project_photo(basemesh, sim, align, ref_dir, spec, weight, out_dir, wide=Non
     side = bpy.data.images.load(os.path.abspath(os.path.join(ref_dir, align.get("side_image", "../views/sheet2_head_left.png"))))
     me = basemesh.data
     attr = me.color_attributes.get("photo_w") or me.color_attributes.new("photo_w", "FLOAT_COLOR", "POINT")
-    fade = np.clip(weight * spec.get("photo_gain", 1.4), 0, 1)
+    fade = np.clip(weight * spec.get("photo_gain", 1.4), 0, 1) ** spec.get("photo_edge", 1.6)
     if wide is not None:  # the photo may reach a little past the fitted area (temples, forehead)
         fade = np.maximum(fade, np.clip(wide * spec.get("photo_gain", 1.4) - spec.get("photo_trim", 0.6), 0, 1))
     attr.data.foreach_set("color", np.repeat(fade, 4).astype(np.float32))
@@ -370,7 +370,7 @@ def project_photo(basemesh, sim, align, ref_dir, spec, weight, out_dir, wide=Non
     cf = photo(front, px, fa)
     cs = photo(side, py, sa, sgn)
     wf = math_("POWER", math_("MAXIMUM", math_("MULTIPLY", ny, -1.0), 0.0), 2.0)
-    ws = math_("POWER", math_("ABSOLUTE", nx), 2.0)
+    ws = math_("POWER", math_("ABSOLUTE", nx), spec.get("side_power", 4.0))
     tot = math_("ADD", math_("ADD", wf, ws), 1e-4)
     mix = nodes.new("ShaderNodeMix"); mix.data_type = "RGBA"
     links.new(math_("DIVIDE", ws, tot), mix.inputs[0])

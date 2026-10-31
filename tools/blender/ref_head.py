@@ -163,6 +163,8 @@ align["front"] = lm_map or refine(align["front"], front_m, co[:, 0], co[:, 2])
 side_ref = refine(dict(align["side"], scale=align["front"]["scale"] * align["side"]["scale"] / mapping(fb)["scale"]),
                   side_m, sgn0 * co[:, 1], co[:, 2])
 align["side"] = side_ref | {"faces": side_faces}
+align["front_image"] = os.path.relpath(front_p, out).replace("\\", "/")
+align["side_image"] = os.path.relpath(side_p, out).replace("\\", "/")
 align = json.loads(json.dumps(align, default=float))
 print("front", align["front"], "side", align["side"])
 (out / "align.json").write_text(json.dumps(align, indent=1))
