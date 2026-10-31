@@ -7,9 +7,10 @@ over three faceted peaks with snow caps. Pass --preview to also write a copy on 
 """
 import math
 import os
+import random
 import sys
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 S = 4096
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,46 +65,91 @@ def feather(base, tip, width, curl=0.0, fill=SILVER):
 
 
 def wing(m=lambda p: p):
-    """The bird's right wing (our left); m mirrors points for the other wing."""
+    """The bird's right wing (our left), displayed heraldically; m mirrors points for the other wing. The flight
+    feathers fan in one sweep round a centre under the arm, from the raised wingtip down to the body, with a row of
+    shorter coverts over their roots and the arm's leading edge on top."""
     M = lambda pts: [m(p) for p in pts]
-    wrist = (0.25, 0.155)
-    # primaries: fanned from the wrist, the outermost sweeping highest
-    tips = [(0.2, 0.01), (0.14, 0.02), (0.09, 0.045), (0.05, 0.08), (0.025, 0.125), (0.015, 0.175), (0.025, 0.225), (0.05, 0.27)]
-    for i, tip in reversed(list(enumerate(tips))):
-        base = (wrist[0] + 0.03 + i * 0.006, wrist[1] + 0.015 + i * 0.012)
+    curl = 0.04 if m((0, 0))[0] == 0 else -0.04
+    centre, wrist, shoulder = (0.32, 0.27), (0.24, 0.16), (0.43, 0.29)
+    fan = []
+    for i in range(15):
+        u = i / 14
+        a = math.radians(-98 - 157 * u)
+        r = 0.255 - 0.09 * u ** 1.4
+        tip = (centre[0] + r * math.cos(a), centre[1] + r * math.sin(a))
+        base = lerp(lerp(wrist, shoulder, u), centre, 0.35)
+        fan.append((base, tip, 0.02 + 0.008 * u))
+    for base, tip, w in fan:  # flight feathers, each lower one lying over the one above
         b, t = M([base, tip])
-        feather(b, t, 0.019, curl=0.05 if m(( 0, 0))[0] == 0 else -0.05)
-    # secondaries: hanging from the arm, shorter toward the body
-    for i in range(8):
-        t = (i + 0.5) / 8
-        base = lerp((0.27, 0.19), (0.43, 0.29), t)
-        tip = (base[0] - 0.09 + 0.06 * t, base[1] + 0.2 - 0.07 * t)
-        b, tp = M([base, tip])
-        feather(b, tp, 0.019, fill=MID if i % 2 else SILVER)
-    # coverts: the arm of the wing, leading edge smooth, trailing edge scalloped
-    arm = [(0.46, 0.25), (0.40, 0.19), (0.33, 0.135), (0.265, 0.11), (0.215, 0.125), (0.205, 0.15),
-           (0.245, 0.175), (0.265, 0.205), (0.29, 0.2), (0.31, 0.235), (0.335, 0.225), (0.355, 0.26),
-           (0.38, 0.25), (0.40, 0.285), (0.425, 0.275), (0.45, 0.31)]
-    poly(M(arm), SILVER)
-    for a, b, c in [((0.255, 0.135), (0.29, 0.165), (0.33, 0.17)), ((0.30, 0.15), (0.34, 0.19), (0.38, 0.2)),
-                    ((0.35, 0.18), (0.39, 0.22), (0.43, 0.24))]:
-        d.line(P(M([a, b, c])), fill=SHADE, width=W, joint="curve")
-    d.line(P(M([(0.44, 0.235), (0.38, 0.175), (0.31, 0.13), (0.24, 0.12)])), fill=HI, width=W * 2, joint="curve")
+        feather(b, t, w, curl=curl)
+    for base, tip, w in fan[2:12]:  # coverts: short, over the roots, in two shades
+        b, t = M([base, lerp(base, tip, 0.42)])
+        feather(b, t, w * 1.2, curl=curl, fill=MID)
+    arm = [(0.46, 0.25), (0.41, 0.2), (0.35, 0.16), (0.29, 0.135), (0.24, 0.122), (0.205, 0.132),
+           (0.215, 0.152), (0.26, 0.165), (0.31, 0.188), (0.36, 0.218), (0.41, 0.255), (0.45, 0.3)]
+    poly(M(arm), MID)
+    for row, (start, end) in enumerate((((0.25, 0.128), (0.43, 0.24)), ((0.26, 0.145), (0.43, 0.262)))):
+        for k in range(6 - row):  # lesser coverts: two rows of scallops along the arm
+            c = M([lerp(start, end, (k + 0.5 * row) / 5.5)])[0]
+            box = [(c[0] - 0.017, c[1] - 0.014), (c[0] + 0.017, c[1] + 0.02)]
+            d.arc(P(box), 20, 160, fill=SHADE, width=W)
+    d.line(P(M([(0.455, 0.25), (0.41, 0.2), (0.35, 0.16), (0.29, 0.135), (0.24, 0.122), (0.205, 0.132)])),
+           fill=HI, width=W * 3, joint="curve")
 
 
-def peak(apex, foot_l, foot_r, ridge_x, snow):
-    """A faceted peak: lit left face, shaded right face, and a snow cap with a jagged lower edge."""
-    base_y = foot_l[1]
-    ridge = (ridge_x, base_y)
-    poly([foot_l, apex, ridge], MID)
-    poly([apex, foot_r, ridge], SHADE)
-    sl, sr = lerp(apex, foot_l, snow), lerp(apex, foot_r, snow * 0.8)
-    rs = lerp(apex, ridge, snow * 1.05)
-    cap_l = [apex, sl, lerp(sl, rs, 0.3), (lerp(sl, rs, 0.45)[0], lerp(sl, rs, 0.45)[1] - 0.025),
-             lerp(sl, rs, 0.7), (lerp(sl, rs, 0.85)[0], lerp(sl, rs, 0.85)[1] + 0.02), rs]
-    cap_r = [apex, rs, (lerp(rs, sr, 0.4)[0], lerp(rs, sr, 0.4)[1] - 0.02), lerp(rs, sr, 0.6), sr]
-    poly(cap_l, HI)
-    poly(cap_r, SILVER)
+rnd = random.Random(11)
+
+
+def jag(a, b, levels, rough):
+    """A rocky line from a to b by midpoint displacement."""
+    pts = [a, b]
+    for _ in range(levels):
+        out = [pts[0]]
+        for p, q in zip(pts, pts[1:]):
+            dx, dy = q[0] - p[0], q[1] - p[1]
+            n = math.hypot(dx, dy) or 1.0
+            off = rnd.uniform(-1, 1) * rough * n
+            out += [((p[0] + q[0]) / 2 - dy / n * off, (p[1] + q[1]) / 2 + dx / n * off), q]
+        pts = out
+        rough *= 0.75
+    return pts
+
+
+def mask(pts):
+    mk = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mk).polygon(P(pts), fill=255)
+    return mk
+
+
+def peak(apex, foot_l, foot_r, ridge_foot, snow_y):
+    """A rocky peak: broken ridgelines, a lit face and a shadowed face split by a crooked ridge, gullies, and snow
+    that runs down them in tongues."""
+    left, right = jag(foot_l, apex, 5, 0.09), jag(apex, foot_r, 5, 0.09)
+    ridge = jag(apex, ridge_foot, 5, 0.14)
+    lit = left + ridge[1:]
+    shade = ridge + right[::-1][:-1]
+    layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    ld.polygon(P(lit), fill=MID)
+    ld.polygon(P(shade), fill=SHADE)
+    snow = [(foot_l[0] - 0.05, 0.0)]
+    x, step = foot_l[0] - 0.05, 0.024
+    while x < foot_r[0] + 0.05:
+        dip = rnd.uniform(0.04, 0.09) if rnd.random() < 0.22 else rnd.uniform(-0.01, 0.01)
+        snow.append((x, snow_y + dip))
+        x += step
+        snow.append((x, snow_y + rnd.uniform(-0.015, 0.0)))
+    snow.append((foot_r[0] + 0.05, 0.0))
+    sm = mask(snow)
+    for face, col in ((lit, HI), (shade, SILVER)):
+        layer.paste(Image.new("RGBA", (S, S), col), (0, 0), ImageChops.multiply(mask(face), sm))
+    for g in range(2):  # a couple of crooked gullies on each face
+        for face_top, face_foot, col in ((lerp(apex, foot_l, 0.3 + 0.25 * g), lerp(foot_l, ridge_foot, 0.35 + 0.3 * g), SHADE),
+                                         (lerp(apex, foot_r, 0.35 + 0.25 * g), lerp(ridge_foot, foot_r, 0.4 + 0.3 * g), MID)):
+            ld.line(P(jag(face_top, face_foot, 4, 0.22)), fill=col, width=W)
+    ld.line(P(ridge), fill=LINE, width=W, joint="curve")
+    ld.line(P(left + right[1:] + [foot_l]), fill=LINE, width=W, joint="curve")
+    im.alpha_composite(layer)
 
 
 # Tail first, so the mountain hides its lower end and the legs lie over it.
@@ -111,9 +157,9 @@ for x, a in [(-0.07, 0.05), (-0.035, 0.02), (0.0, 0.0), (0.035, -0.02), (0.07, -
     feather((0.5, 0.42), (0.5 + x * 0.8, 0.585), 0.02, curl=a)
 
 # Mountains: two shoulders behind, the main summit in front.
-peak((0.245, 0.69), (0.04, 0.95), (0.44, 0.95), 0.27, 0.32)
-peak((0.765, 0.67), (0.56, 0.95), (0.96, 0.95), 0.79, 0.32)
-peak((0.5, 0.585), (0.2, 0.95), (0.82, 0.95), 0.53, 0.3)
+peak((0.235, 0.7), (0.03, 0.95), (0.45, 0.95), (0.29, 0.95), 0.77)
+peak((0.775, 0.68), (0.55, 0.95), (0.97, 0.95), (0.81, 0.95), 0.75)
+peak((0.5, 0.59), (0.18, 0.95), (0.84, 0.95), (0.55, 0.95), 0.7)
 
 wing()
 wing(lambda p: (1.0 - p[0], p[1]))

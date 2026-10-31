@@ -1,0 +1,571 @@
+{
+  "name": "gorath",
+  "title": "Gorath of the Ardanien",
+  "notes": "Moredhel chieftain: very tall, lean and sinewy; high brow, sharp cheekbones, hard jaw; upswept brows; dark green eyes; large pointed lobeless ears; dark close-cropped hair and a trimmed beard; scar down the left side of the face. Crimson cloak over Kingdom leather and mail, broadsword, moredhel crossbow.",
+  "phenotype": {
+    "gender": 1.0,
+    "age": 0.62,
+    "muscle": 0.72,
+    "weight": 0.32,
+    "proportions": 0.95,
+    "height": 0.72,
+    "cupsize": 0.5,
+    "firmness": 0.5,
+    "race": {
+      "caucasian": 0.85,
+      "african": 0.0,
+      "asian": 0.15
+    }
+  },
+  "targets": {
+    "l-ear-shape-pointed": 1.0,
+    "r-ear-shape-pointed": 1.0,
+    "l-ear-lobe-decr": 1.0,
+    "r-ear-lobe-decr": 1.0,
+    "l-ear-scale-vert-incr": 1.0,
+    "r-ear-scale-vert-incr": 1.0,
+    "l-ear-scale-incr": 0.5,
+    "r-ear-scale-incr": 0.5,
+    "l-ear-rot-backward": 0.5,
+    "r-ear-rot-backward": 0.5,
+    "l-ear-trans-up": 0.4,
+    "r-ear-trans-up": 0.4,
+    "l-ear-wing-incr": 0.3,
+    "r-ear-wing-incr": 0.3,
+    "forehead-scale-vert-incr": 0.5,
+    "forehead-temple-decr": 0.3,
+    "head-oval": 0.4,
+    "head-scale-vert-incr": 0.2,
+    "head-scale-horiz-decr": 0.2,
+    "l-cheek-bones-incr": 0.8,
+    "r-cheek-bones-incr": 0.8,
+    "l-cheek-volume-decr": 0.7,
+    "r-cheek-volume-decr": 0.7,
+    "l-cheek-inner-decr": 0.4,
+    "r-cheek-inner-decr": 0.4,
+    "chin-prominent-incr": 0.4,
+    "chin-width-incr": 0.15,
+    "chin-bones-incr": 0.4,
+    "chin-height-incr": 0.2,
+    "nose-hump-incr": 0.25,
+    "nose-scale-vert-incr": 0.2,
+    "nose-point-width-decr": 0.3,
+    "nose-scale-horiz-decr": 0.15,
+    "mouth-upperlip-volume-decr": 0.3,
+    "mouth-lowerlip-volume-decr": 0.2,
+    "eyebrows-angle-up": 1.0,
+    "eyebrows-trans-up": 0.2,
+    "l-eye-corner1-up": 0.3,
+    "r-eye-corner1-up": 0.3,
+    "l-eye-corner2-up": 0.5,
+    "r-eye-corner2-up": 0.5,
+    "l-eye-height2-decr": 0.2,
+    "r-eye-height2-decr": 0.2,
+    "torso-vshape-incr": 0.4,
+    "measure-waist-circ-decr": 0.35,
+    "measure-shoulder-dist-incr": 0.2,
+    "torso-muscle-pectoral-incr": 0.2,
+    "neck-scale-horiz-decr": 0.05
+  },
+  "skin": "young_caucasian_male/young_caucasian_male.mhmat",
+  "tan": [
+    0.78,
+    0.66,
+    0.6
+  ],
+  "eyes": "high-poly/high-poly.mhclo",
+  "eye_material": "green",
+  "eyebrows": "eyebrow001/eyebrow001.mhclo",
+  "eyelashes": "eyelashes02/eyelashes02.mhclo",
+  "hair": "short04/short04.mhclo",
+  "hair_color": [
+    0.04,
+    0.032,
+    0.03
+  ],
+  "teeth": "teeth_base/teeth_base.mhclo",
+  "tongue": "tongue01/tongue01.mhclo",
+  "beard": {
+    "length": 0.0042,
+    "density": 1100000.0,
+    "radius": 0.00008,
+    "melanin": 1.0,
+    "redness": 0.08,
+    "cheek_rise": 1.0,
+    "depth": 0.085,
+    "neck": 0.025,
+    "stand_out": 0.55
+  },
+  "pose": {
+    "upperarm01.L": [
+      0.14,
+      0.02,
+      -1.0
+    ],
+    "lowerarm01.L": [
+      0.06,
+      -0.14,
+      -1.0
+    ],
+    "upperarm01.R": [
+      -0.14,
+      0.02,
+      -1.0
+    ],
+    "lowerarm01.R": [
+      -0.06,
+      -0.14,
+      -1.0
+    ]
+  },
+  "outfit": [
+    {
+      "name": "gambeson",
+      "kind": "cloth",
+      "color": [
+        0.09,
+        0.075,
+        0.06
+      ],
+      "offset": 0.004,
+      "bones": [
+        "spine*",
+        "breast*",
+        "clavicle*",
+        "shoulder01*",
+        "upperarm*",
+        "lowerarm*",
+        "neck01",
+        "pelvis*",
+        "upperleg01*"
+      ],
+      "zmin": 0.5,
+      "zmax": 0.855
+    },
+    {
+      "name": "trousers",
+      "kind": "cloth",
+      "color": [
+        0.04,
+        0.035,
+        0.03
+      ],
+      "offset": 0.003,
+      "bones": [
+        "pelvis*",
+        "upperleg*",
+        "lowerleg*",
+        "root",
+        "spine05"
+      ],
+      "zmin": 0.12,
+      "zmax": 0.6,
+      "include_groups": [
+        "genitals"
+      ],
+      "threshold": 0.35
+    },
+    {
+      "name": "boots",
+      "kind": "leather",
+      "color": [
+        0.035,
+        0.024,
+        0.016
+      ],
+      "offset": 0.012,
+      "thickness": 0.004,
+      "bones": [
+        "lowerleg*",
+        "foot*"
+      ],
+      "zmin": 0.035,
+      "zmax": 0.3,
+      "hide_bones": [
+        "foot*",
+        "toe*"
+      ],
+      "material": {
+        "rough": 0.6,
+        "coat": 0.08,
+        "bump": 0.25
+      },
+      "trim": {
+        "color": [
+          0.03,
+          0.017,
+          0.01
+        ],
+        "width": 0.5,
+        "metal": 0.0,
+        "rough": 0.55,
+        "lift": 0.001,
+        "thickness": 0.003,
+        "top_only": true
+      },
+      "last": {
+        "object": "shoes03",
+        "offset": 0.0025,
+        "blend": 0.05,
+        "relax": 4,
+        "top": 0.13
+      }
+    },
+    {
+      "name": "gloves",
+      "kind": "leather",
+      "color": [
+        0.05,
+        0.035,
+        0.025
+      ],
+      "offset": 0.0015,
+      "thickness": 0.001,
+      "bones": [
+        "wrist*",
+        "metacarpal*",
+        "finger*"
+      ]
+    },
+    {
+      "name": "hauberk",
+      "kind": "mail",
+      "color": [
+        0.22,
+        0.22,
+        0.23
+      ],
+      "offset": 0.009,
+      "thickness": 0.003,
+      "bones": [
+        "spine*",
+        "breast*",
+        "clavicle*",
+        "shoulder01*",
+        "upperarm01*",
+        "pelvis*",
+        "upperleg01*",
+        "neck01"
+      ],
+      "zmin": 0.5,
+      "zmax": 0.84,
+      "material": {
+        "rough": 0.5,
+        "bump": 1.0,
+        "bump_scale": 900.0
+      }
+    },
+    {
+      "name": "jerkin",
+      "kind": "leather",
+      "color": [
+        0.055,
+        0.036,
+        0.022
+      ],
+      "offset": 0.016,
+      "thickness": 0.004,
+      "bones": [
+        "spine*",
+        "breast*",
+        "clavicle*",
+        "pelvis*"
+      ],
+      "zmin": 0.53,
+      "zmax": 0.8,
+      "material": {
+        "bump": 0.6,
+        "bump_scale": 120.0,
+        "rough": 0.78,
+        "coat": 0.0
+      }
+    },
+    {
+      "name": "vambraces",
+      "kind": "leather",
+      "color": [
+        0.07,
+        0.05,
+        0.035
+      ],
+      "offset": 0.011,
+      "thickness": 0.004,
+      "bones": [
+        "lowerarm01*",
+        "lowerarm02*"
+      ],
+      "material": {
+        "rough": 0.75,
+        "coat": 0.0
+      },
+      "trim": {
+        "color": [
+          0.35,
+          0.35,
+          0.36
+        ],
+        "width": 0.25
+      },
+      "tooling": {
+        "cell": 0.03,
+        "groove": 0.06,
+        "ring": 0.27,
+        "stamp": 0.07,
+        "strength": 0.4,
+        "darken": 0.45
+      }
+    }
+  ],
+  "clothes": [
+    {
+      "asset": "shoes03/shoes03.mhclo",
+      "material": {
+        "kind": "leather",
+        "color": [
+          0.05,
+          0.028,
+          0.016
+        ],
+        "overrides": {
+          "rough": 0.6,
+          "coat": 0.08,
+          "bump": 0.25
+        }
+      }
+    }
+  ],
+  "belt": {
+    "z": 0.585,
+    "width": 0.038,
+    "thickness": 0.005,
+    "color": [
+      0.05,
+      0.03,
+      0.018
+    ],
+    "material": {
+      "rough": 0.6,
+      "coat": 0.05
+    },
+    "over": [
+      "gambeson",
+      "hauberk",
+      "jerkin",
+      "trousers"
+    ],
+    "buckle_angle": 0.12,
+    "buckle_radius": 0.026,
+    "buckle_wire": 0.0045,
+    "buckle_color": [
+      0.35,
+      0.35,
+      0.36
+    ],
+    "tail": 0.18,
+    "bone": "root"
+  },
+  "cloak": {
+    "bottom": 0.2,
+    "color": [
+      0.1,
+      0.006,
+      0.008
+    ],
+    "margin": 0.018,
+    "rows": 70,
+    "cols": 96,
+    "wrap_top": 150,
+    "wrap_shoulder": 100,
+    "wrap": 64,
+    "folds": 0.24,
+    "ease": 0.12,
+    "fit_over": [
+      "jerkin",
+      "hauberk",
+      "gambeson"
+    ],
+    "flare": 0.12,
+    "stand_off": 0.05,
+    "square": 3.2,
+    "sector": 14,
+    "neck_raise": -0.015,
+    "clasp": {
+      "radius": 0.016,
+      "color": [
+        0.3,
+        0.3,
+        0.32
+      ]
+    }
+  },
+  "weapons": [
+    {
+      "kind": "broadsword",
+      "side": "left",
+      "blade": 0.95,
+      "grip": 0.2,
+      "guard": 0.24,
+      "tilt": 18,
+      "hip_x": 0.2,
+      "hip_z": 0.555,
+      "hip_y": -0.04,
+      "width": 0.028,
+      "scabbard": [
+        0.04,
+        0.025,
+        0.018
+      ]
+    }
+  ],
+  "back": [
+    {
+      "kind": "crossbow",
+      "z": 0.64,
+      "angle": -62,
+      "length": 0.62,
+      "span": 0.5,
+      "stand_off": 0.05
+    }
+  ],
+  "metahuman": {
+    "preset": "Victor",
+    "conform": false,
+    "borrow_garments": false,
+    "face_blend": [
+      [
+        1.0,
+        "Lorenzo+Victor",
+        "self"
+      ]
+    ],
+    "body": {
+      "height": 196.0,
+      "across_shoulder": "x1.12",
+      "front_interscye_length": "x1.08",
+      "chest": "x1.02",
+      "neck": 39.0,
+      "waist": "x0.9",
+      "hip": "x0.87",
+      "high_hip": "x0.9",
+      "muscularity": 0.55
+    },
+    "skin": {
+      "roughness": 1.1,
+      "show_top_underwear": false,
+      "u": 0.27,
+      "v": 0.42,
+      "face_texture": 1
+    },
+    "eyes": {
+      "primary_color_u": 0.45,
+      "primary_color_v": 0.42,
+      "secondary_color_u": 0.4,
+      "secondary_color_v": 0.3,
+      "saturation": 2.4,
+      "limbal": [
+        0.06,
+        0.015,
+        0.015
+      ]
+    },
+    "clear_slots": [
+      "Mustache",
+      "Outfits"
+    ],
+    "grooms": {
+      "Hair": "Hair/WI_Hair_S_BrushCut",
+      "Beard": "Beards/WI_Beard_S_Full",
+      "Eyebrows": "Eyebrows/WI_Eyebrows_M_Swept",
+      "Eyelashes": "Eyelashes/WI_Eyelashes_S_Thin",
+      "Peachfuzz": "Peachfuzz/WI_Peachfuzz_M_Thin"
+    },
+    "hair_params": {
+      "Hair": {
+        "Melanin": 0.95,
+        "Redness": 0.15
+      },
+      "Beard": {
+        "Melanin": 0.95,
+        "Redness": 0.15
+      },
+      "Eyebrows": {
+        "Melanin": 0.95,
+        "Redness": 0.15
+      }
+    }
+  },
+  "metahuman_outfit": {
+    "outfit": [
+      {
+        "name": "boots",
+        "zmin": -0.01,
+        "last": {
+          "object": "shoes03",
+          "offset": 0.004,
+          "blend": 0.015,
+          "relax": 4,
+          "top": 0.08,
+          "outer_only": true,
+          "floor": 0.05
+        },
+        "bones": [
+          "lowerleg*",
+          "foot*",
+          "toe*"
+        ]
+      }
+    ],
+    "shoe_cut": 0.065,
+    "cloak": {
+      "wrap_top": 160,
+      "neck_raise": 0.0,
+      "front_drop": 0.06,
+      "clasp_sag": 0.035,
+      "drape": {
+        "offset": 0.012,
+        "fade": 0.08,
+        "relax": 3
+      }
+    },
+    "ear_tips": {
+      "length": 0.022,
+      "back": 0.35,
+      "out": 0.2,
+      "cut": 0.45
+    },
+    "scar": {
+      "color": [
+        0.36,
+        0.2,
+        0.18
+      ],
+      "raise": 0.0008,
+      "width": 0.0025
+    }
+  },
+  "scar": {
+    "width": 0.0028,
+    "raise": 0.0014,
+    "color": [
+      0.42,
+      0.22,
+      0.2
+    ]
+  },
+  "moustache": {
+    "height": 0.008,
+    "length": 0.0045,
+    "spacing": 0.0003,
+    "fill": 0.9,
+    "radius": 0.00007,
+    "melanin": 1.0,
+    "redness": 0.08,
+    "width": 1.2,
+    "lip_gap": 0.0015,
+    "taper": 0.3,
+    "stand_out": 0.6,
+    "straight": true,
+    "droop": 0.004,
+    "splay": 0.35
+  }
+}

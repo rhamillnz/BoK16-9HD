@@ -234,6 +234,64 @@ def neck_pieces(face, rig, parts, worn, height):
         print(f"  {g.name}: added the neck and collar part from the face mesh")
 
 
+def ear_tips(face, rig, spec):
+    """Elf ears for a MetaHuman, whose face has no such option: copy the upper half of each ear from the face mesh,
+    keeping its UVs, and draw it up and back into a point. Unreal gives the piece the face's own skin material
+    (mh_outfit_export marks it "skin"), so it matches the head. The base of the copy lies on the ear, the rest
+    stands a fraction of a millimetre off it so the original ear stays hidden inside."""
+    mw = face.matrix_world
+    head_z = (rig.matrix_world @ rig.data.bones["head"].head_local).z
+    co = [mw @ v.co for v in face.data.vertices]
+    skin = {i for p in face.data.polygons if p.material_index == 0 for i in p.vertices}
+    band = [i for i in skin if head_z - 0.02 < co[i].z < head_z + 0.13]
+    reach = max(abs(co[i].x) for i in band)
+    ear = [i for i in band if abs(co[i].x) > reach - spec.get("ear_depth", 0.022)]
+    zs = sorted(co[i].z for i in ear)
+    cut = zs[int(len(zs) * spec.get("cut", 0.45))]
+    top = zs[-1]
+    length, back, out = spec.get("length", 0.022), spec.get("back", 0.35), spec.get("out", 0.2)
+    sel = {i for i in ear if co[i].z >= cut}
+    centre = {}
+    for sgn in (1, -1):
+        side_pts = [co[i] for i in sel if co[i].x * sgn > 0]
+        centre[sgn] = sum((p for p in side_pts), Vector()) / max(1, len(side_pts))
+    bm = bmesh.new()
+    bm.from_mesh(face.data)
+    gone = [f for f in bm.faces if f.material_index != 0 or not all(v.index in sel for v in f.verts)]
+    bmesh.ops.delete(bm, geom=gone, context="FACES")
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    bm.normal_update()
+    inv = mw.inverted()
+    for v in bm.verts:
+        w = mw @ v.co
+        side = 1.0 if w.x > 0 else -1.0
+        c = centre[side]
+        t = max(0.0, min(1.0, (w.z - cut) / max(1e-6, top - cut)))
+        s_ = t ** 1.2
+        n = (mw.to_3x3() @ v.normal).normalized()
+        # the whole upper ear stretches upward and leans back, and narrows front-to-back toward the top: a point
+        w = Vector((w.x + side * out * length * s_,
+                    w.y + (c.y - w.y) * 0.55 * s_ * s_ + back * length * s_,
+                    w.z + length * s_)) + n * (0.0002 + 0.0006 * t)
+        v.co = inv @ w
+    me = bpy.data.meshes.new("ear_tips")
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.clear()
+    me.materials.append(bpy.data.materials.new("ear_skin"))
+    for p in me.polygons:
+        p.material_index = 0
+        p.use_smooth = True
+    ob = bpy.data.objects.new("ear_tips", me)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.matrix_world = mw
+    ob["skin"] = True
+    bpy.context.view_layer.update()
+    outfit._parent_to_bone(ob, rig, "head")
+    print(f"  ear tips: {len(me.vertices)} vertices drawn {length * 100:.1f} cm into points")
+    return ob
+
+
 def sole_only(shoe, cut):
     """Once the boots have been shaped over the shoe, cut the shoe off below the boot leg's hem: the leg covers the
     rest, and the shoe's own collar and heel tab would otherwise poke through it."""
@@ -264,6 +322,10 @@ def dress(body, face, rig, height):
     neck_pieces(face, rig, parts, worn, height)
     if shoe is not None and mh.get("shoe_cut"):
         sole_only(shoe, mh["shoe_cut"])
+    if mh.get("ear_tips"):
+        ear_tips(face, rig, mh["ear_tips"])
+    if "scar" in spec:
+        outfit.scar(face, rig, spec["scar"] | mh.get("scar", {}))
     panels = []
     if "tabard" in spec:
         tab = spec["tabard"] | mh.get("tabard", {})
@@ -297,6 +359,11 @@ def dress(body, face, rig, height):
         outfit.cloak(pts, rig, spec["cloak"] | mh.get("cloak", {}), height, surfaces)
     for w in spec.get("weapons", []):
         outfit.sword_at_hip(rig, w, height, 1 if w.get("side", "left") == "left" else -1)
+    if spec.get("back"):
+        pts = outfit.posed_vertices(body, height)
+        for g in worn:
+            pts += [(p, False) for p, _ in outfit.posed_vertices(g, height)]
+        outfit.back_gear(pts, rig, spec["back"], height)
 
 
 def render(height):

@@ -137,6 +137,10 @@ def wear(by_type, height):
     outfit.hide_covered_skin(body, covered)
     if "moustache" in spec:
         outfit.moustache(rest, body, rig, spec["moustache"], skin)
+    if "beard" in spec:
+        outfit.beard(rest, body, rig, spec["beard"], skin)
+    if "scar" in spec:
+        outfit.scar(body, rig, spec["scar"])
     outfit.pose(rig, spec.get("pose", {}))
     panels = []
     if "tabard" in spec:
@@ -164,6 +168,11 @@ def wear(by_type, height):
         outfit.cloak(pts, rig, spec["cloak"], height)
     for w in spec.get("weapons", []):
         outfit.sword_at_hip(rig, w, height, 1 if w.get("side", "left") == "left" else -1)
+    if spec.get("back"):
+        pts = outfit.posed_vertices(body, height)
+        for g in worn:
+            pts += [(p, False) for p, _ in outfit.posed_vertices(g, height)]
+        outfit.back_gear(pts, rig, spec["back"], height)
 
 
 def setup_render(height):

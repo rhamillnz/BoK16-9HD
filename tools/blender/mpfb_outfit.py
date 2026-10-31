@@ -68,6 +68,7 @@ MATERIAL_KINDS = {
     "leather": dict(rough=0.68, bump=0.3, bump_scale=90.0, coat=0.05),
     "steel": dict(rough=0.28, metal=1.0, bump=0.05, bump_scale=40.0),
     "fur": dict(rough=1.0, sheen=0.5, bump=1.0, bump_scale=600.0),
+    "mail": dict(rough=0.45, metal=1.0, bump=1.0, bump_scale=900.0),  # chain mail: fine dense rings
 }
 
 
@@ -528,6 +529,127 @@ def moustache(rest, body, rig, spec, skin):
     nt.links.new(hair.outputs[0], nt.nodes["Material Output"].inputs["Surface"])
     cv.materials.append(mat)
     print(f"  moustache: {len(roots)} hairs over {2 * half * 100:.1f} cm of lip")
+    return ob
+
+
+def beard(rest, body, rig, spec, skin):
+    """A closely trimmed beard: short hair curves scattered by area over the jaw, chin and the cheeks below a line
+    from the mouth corners up to the sideburns, leaving the lips bare. Uses the moustache's hair material."""
+    names = [g.name for g in body.vertex_groups]
+    lips = names.index("lips")
+    neck = [i for i, nm in enumerate(names) if nm.startswith("neck")]
+    lip_pts = [v.co for v in rest.vertices if any(g.group == lips and g.weight > 0.5 for g in v.groups)]
+    mouth_z = sum(p.z for p in lip_pts) / len(lip_pts)
+    mouth_half = max(abs(p.x) for p in lip_pts)
+    front_y = min(p.y for p in lip_pts)
+    near_lip = BVHTree.FromPolygons([v.co for v in rest.vertices],
+                                    [list(p.vertices) for p in rest.polygons
+                                     if all(any(g.group == lips for g in rest.vertices[i].groups) for i in p.vertices)])
+    rise = spec.get("cheek_rise", 1.1)  # how steeply the cheek line climbs from the mouth corner to the sideburn
+    depth = spec.get("depth", 0.085)  # how far back from the lips the beard reaches (the sideburns)
+    below = spec.get("neck", 0.03)  # how far under the jaw it reaches
+
+    def wanted(p, v):
+        if sum(g.weight for g in v.groups if g.group in neck) > 0.5:  # the throat, not the jaw
+            return False
+        if p.y - front_y > depth or p.z < mouth_z - 0.075 - below:
+            return False
+        top = mouth_z + 0.004 + max(0.0, abs(p.x) - mouth_half * 0.7) * rise
+        if p.z > top:
+            return False
+        hit = near_lip.find_nearest(p)
+        return hit[0] is None or hit[3] > spec.get("lip_gap", 0.003)
+
+    ok = [skin[i] and wanted(v.co, v) for i, v in enumerate(rest.vertices)]
+    rng = random.Random(5)
+    density = spec.get("density", 650000.0)  # hairs per square metre
+    roots = []
+    for poly in rest.polygons:
+        if not all(ok[i] for i in poly.vertices):
+            continue
+        vs = [rest.vertices[i].co for i in poly.vertices]
+        n = poly.normal.copy()
+        for k in range(1, len(vs) - 1):
+            a, b, c = vs[0], vs[k], vs[k + 1]
+            area = (b - a).cross(c - a).length / 2
+            count = int(area * density + rng.random())
+            for _ in range(count):
+                r1, r2 = rng.random(), rng.random()
+                if r1 + r2 > 1:
+                    r1, r2 = 1 - r1, 1 - r2
+                roots.append((a + (b - a) * r1 + (c - a) * r2 + n * 0.0002, n))
+    seg = 4
+    cv = bpy.data.hair_curves.new("beard")
+    cv.add_curves([seg] * len(roots))
+    pos, rad = [], []
+    for p, n in roots:
+        d = (Vector((0, 0, -1.0)) + n * spec.get("stand_out", 0.6)).normalized()
+        length = spec.get("length", 0.005) * (0.6 + 0.7 * rng.random())
+        q = p.copy()
+        for s in range(seg):
+            pos.extend(q)
+            rad.append(spec.get("radius", 0.00005) * (1.0 - 0.7 * s / (seg - 1)))
+            d = (d - n * 0.15).normalized()
+            q = q + d * (length / (seg - 1))
+    cv.attributes["position"].data.foreach_set("vector", pos)
+    if "radius" not in cv.attributes:
+        cv.attributes.new("radius", "FLOAT", "POINT")
+    cv.attributes["radius"].data.foreach_set("value", rad)
+    ob = bpy.data.objects.new("beard", cv)
+    bpy.context.scene.collection.objects.link(ob)
+    _parent_to_bone(ob, rig, "head")
+    mat = bpy.data.materials.get("moustache_hair")
+    if mat is None:
+        mat = bpy.data.materials.new("beard_hair")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        for nd in list(nt.nodes):
+            if nd.type != "OUTPUT_MATERIAL":
+                nt.nodes.remove(nd)
+        hair = nt.nodes.new("ShaderNodeBsdfHairPrincipled")
+        hair.parametrization = "MELANIN"
+        hair.inputs["Melanin"].default_value = spec.get("melanin", 0.9)
+        hair.inputs["Melanin Redness"].default_value = spec.get("redness", 0.3)
+        hair.inputs["Roughness"].default_value = 0.35
+        nt.links.new(hair.outputs[0], nt.nodes["Material Output"].inputs["Surface"])
+    cv.materials.append(mat)
+    print(f"  beard: {len(roots)} hairs")
+    return ob
+
+
+def scar(target, rig, spec, mat_color=(0.5, 0.27, 0.25)):
+    """A long healed scar down one side of the face (the character's left, +x, by default): a thin raised strip laid
+    on the face surface from the temple, outside the eye, down across the cheek, rigid on the head. Landmarks come
+    from the mesh itself (the nose tip), so it works on an MPFB body or a MetaHuman face."""
+    me = target.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    mw = target.matrix_world
+    verts = [mw @ v.co for v in me.vertices]
+    tree = BVHTree.FromPolygons(verts, [list(p.vertices) for p in me.polygons])
+    head_z = (rig.matrix_world @ rig.data.bones[_bone("head")].head_local).z
+    face = [v for v in verts if head_z < v.z < head_z + 0.12 and abs(v.x) < 0.02]
+    tip = min(face, key=lambda v: v.y)  # the nose tip is the most forward point of the face's midline
+    eye_z = tip.z + spec.get("eye_above_nose", 0.035)
+    side = spec.get("side", 1.0)
+    path = spec.get("path", [(0.052, eye_z + 0.05), (0.055, eye_z + 0.012), (0.046, eye_z - 0.025), (0.03, eye_z - 0.055)])
+    path = [(x, eye_z + z) if spec.get("path") else (x, z) for x, z in path]
+    pts, normals = [], []
+    for (x0, z0), (x1, z1) in zip(path, path[1:]):
+        for k in range(8):
+            t = k / 8
+            x, z = x0 + (x1 - x0) * t, z0 + (z1 - z0) * t
+            hit = tree.ray_cast(Vector((side * x, tip.y - 0.1, z)), Vector((0, 1, 0)), 0.3)
+            if hit[0] is not None:
+                pts.append(hit[0] + hit[1] * 0.0004)
+                normals.append(hit[1])
+    target.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh_clear()
+    mat = _material("scar", tuple(spec.get("color", mat_color)), rough=0.45, coat=0.15)
+    across = [n.cross((pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()) for i, n in enumerate(normals)]
+    ob = _curve_mesh("scar", [tuple(p) for p in pts], mat, spec.get("width", 0.0035), spec.get("raise", 0.0008),
+                     across=[tuple(a) for a in across])
+    for p in ob.data.polygons:
+        p.use_smooth = True
+    _parent_to_bone(ob, rig, "head")
+    print(f"  scar: {len(pts)} points down the {'left' if side > 0 else 'right'} side of the face")
     return ob
 
 
@@ -1099,6 +1221,152 @@ def sword_at_hip(rig, spec, height, side):
     _parent_to_bone(ob, rig, "root")
     print(f"  {spec['kind']} at the {'left' if side > 0 else 'right'} hip")
     return ob
+
+
+def _back_surface(pts, height):
+    """For a height z, how far back the torso reaches (largest y, the back being +y) and how far forward (chest)."""
+    torso = [p for p, arm in pts if not arm and abs(p.x) < 0.09 * height / 1.77]
+
+    def at(z, band=0.02):
+        ys = [p.y for p in torso if abs(p.z - z) < band]
+        return (max(ys), min(ys)) if ys else (0.12, -0.12)
+    return at
+
+
+def _curve_mesh(name, points, mat, width, thick, across=(1.0, 0.0, 0.0)):
+    """A flat strip along a polyline: `width` wide in the `across` direction (one vector, or one per point; it is
+    made square to the line), `thick` thick at right angles to both. Built directly as a mesh so the strip never
+    twists or stands on edge the way a bevelled curve can."""
+    pts = [Vector(p) for p in points]
+    acr = [Vector(across)] * len(pts) if not hasattr(across[0], "__len__") else [Vector(a) for a in across]
+    verts, faces = [], []
+    for i, p in enumerate(pts):
+        t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+        a = acr[i] - t * acr[i].dot(t)
+        a = a.normalized() if a.length > 1e-6 else t.orthogonal().normalized()
+        n = t.cross(a).normalized()
+        for sa, sn in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            verts.append(p + a * (sa * width / 2) + n * (sn * thick / 2))
+    for i in range(len(pts) - 1):
+        for k in range(4):
+            k2 = (k + 1) % 4
+            faces.append((i * 4 + k, i * 4 + k2, (i + 1) * 4 + k2, (i + 1) * 4 + k))
+    faces += [(3, 2, 1, 0), tuple((len(pts) - 1) * 4 + k for k in range(4))]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([tuple(v) for v in verts], [], faces)
+    me.update()
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    me.materials.append(mat)
+    return ob
+
+
+def _apply_scale(ob):
+    bpy.ops.object.select_all(action="DESELECT")
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+
+
+def _join(parts, name):
+    bpy.ops.object.select_all(action="DESELECT")
+    for p in parts:
+        p.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]
+    bpy.ops.object.join()
+    ob = bpy.context.object
+    ob.name = name
+    return ob
+
+
+def back_gear(pts, rig, items, height):
+    """Things carried on the back, laid against it and hung on the upper spine: a travel pack on shoulder straps
+    ("pack"), a quarterstaff slung diagonally ("staff") and a crossbow slung across ("crossbow"). Placed from the
+    posed body points so they sit on this body's back. Returns the objects."""
+    at = _back_surface(pts, height)
+    s = height / 1.77
+    out = []
+    shoulder_z = max(p.z for p, arm in pts if not arm and 0.07 * s < abs(p.x) < 0.12 * s and p.z < 0.84 * height)
+    for it in items:
+        kind = it["kind"]
+        z = it.get("z", 0.68) * height
+        back, front = at(z)
+        if kind == "pack":
+            w, dpt, h = (v * s for v in it.get("size", (0.3, 0.14, 0.34)))
+            mat = material(it.get("name", "pack"), "leather", tuple(it.get("color", (0.16, 0.1, 0.055))),
+                           **it.get("material", {}))
+            strap_mat = material("pack_strap", "leather", tuple(it.get("strap", (0.07, 0.04, 0.022))))
+            parts = [_prim("cube", "pack_body", mat, size=1.0, location=(0, back + dpt / 2 + 0.012 * s, z))]
+            parts[-1].scale = (w, dpt, h)
+            _apply_scale(parts[-1])
+            bev = parts[-1].modifiers.new("Bevel", "BEVEL")
+            bev.width, bev.segments = min(w, dpt) * 0.3, 4
+            parts.append(_prim("cube", "pack_flap", mat, size=1.0,
+                               location=(0, back + dpt * 0.55 + 0.014 * s, z + h * 0.32)))
+            parts[-1].scale = (w * 1.04, dpt * 1.1, h * 0.42)
+            _apply_scale(parts[-1])
+            bev = parts[-1].modifiers.new("Bevel", "BEVEL")
+            bev.width, bev.segments = min(w, dpt) * 0.25, 3
+            if it.get("bedroll", True):  # a rolled blanket strapped on top
+                roll = tuple(it.get("roll_color", (0.25, 0.2, 0.14)))
+                parts.append(_prim("cylinder", "bedroll", material("bedroll", "wool", roll), radius=0.055 * s,
+                                   depth=w * 1.15, location=(0, back + dpt / 2 + 0.012 * s, z + h / 2 + 0.05 * s),
+                                   rotation=(0, math.pi / 2, 0), vertices=20))
+            for side in (-1, 1):  # straps from the top of the pack over each shoulder to the bottom of the pack
+                x = side * w * 0.3
+                top_b, top_f = at(shoulder_z - 0.03 * s)
+                chest_b, chest_f = at(z + 0.02 * s)
+                path = [(x, back + 0.01 * s, z + h * 0.42), (x * 1.15, top_b + 0.005, shoulder_z + 0.012 * s),
+                        (x * 1.3, (top_b + top_f) / 2, shoulder_z + 0.022 * s),
+                        (x * 1.35, top_f - 0.008 * s, shoulder_z - 0.01 * s),
+                        (x * 1.5, chest_f - 0.012 * s, z + 0.03 * s), (x * 1.9, (chest_b + chest_f) / 2, z - 0.1 * s),
+                        (x * 1.2, back + 0.01 * s, z - h * 0.45)]
+                parts.append(_curve_mesh(f"pack_strap_{side}", path, strap_mat, 0.04 * s, 0.005 * s))
+            for p in parts:
+                bpy.context.view_layer.objects.active = p
+                for m in list(p.modifiers):
+                    bpy.ops.object.modifier_apply(modifier=m.name)
+            ob = _join(parts, it.get("name", "pack"))
+        elif kind == "staff":
+            length, r = it.get("length", 1.8) * s, it.get("radius", 0.016) * s
+            wood = material(it.get("name", "staff"), "leather", tuple(it.get("color", (0.22, 0.13, 0.07))),
+                            rough=0.7, coat=0.0, bump=0.4, bump_scale=60.0)
+            iron = material("staff_iron", "steel", (0.35, 0.35, 0.34))
+            y = back + it.get("stand_off", 0.05) * s
+            parts = [_prim("cylinder", "staff_shaft", wood, radius=r, depth=length, location=(0, 0, 0), vertices=14)]
+            for e in (-1, 1):
+                parts.append(_prim("cylinder", "staff_cap", iron, radius=r * 1.15, depth=0.05 * s,
+                                   location=(0, 0, e * (length / 2 - 0.025 * s)), vertices=14))
+            ob = _join(parts, it.get("name", "staff"))
+            ob.rotation_euler = (0, math.radians(it.get("angle", 30)), 0)
+            ob.location = (it.get("x", 0.0) * s, y, z)
+        elif kind == "crossbow":
+            wood = material("crossbow_stock", "leather", tuple(it.get("color", (0.12, 0.07, 0.04))),
+                            rough=0.6, coat=0.1, bump=0.3, bump_scale=60.0)
+            steel = material("crossbow_steel", "steel", (0.4, 0.4, 0.42))
+            ln, span = it.get("length", 0.7) * s, it.get("span", 0.62) * s
+            parts = [_prim("cube", "stock", wood, size=1.0, location=(0, 0, 0))]
+            parts[-1].scale = (0.045 * s, 0.035 * s, ln)
+            _apply_scale(parts[-1])
+            # the prod: a shallow arc of steel across the front of the stock
+            arc = [(span / 2 * math.sin(a), 0.0, ln / 2 - 0.04 * s - 0.06 * s * (1 - math.cos(a)))
+                   for a in [math.radians(t) for t in range(-90, 91, 10)]]
+            parts.append(_curve_mesh("prod", arc, steel, 0.03 * s, 0.012 * s, across=(0.0, 1.0, 0.0)))
+            parts.append(_curve_mesh("string", [arc[0], (0, 0, ln / 2 - 0.2 * s), arc[-1]],
+                                     material("crossbow_string", "cloth", (0.5, 0.45, 0.36)), 0.004 * s, 0.004 * s))
+            parts.append(_prim("cube", "stirrup", steel, size=1.0, location=(0, 0, ln / 2 + 0.02 * s)))
+            parts[-1].scale = (0.07 * s, 0.01 * s, 0.05 * s)
+            _apply_scale(parts[-1])
+            ob = _join(parts, "crossbow")
+            ob.rotation_euler = (0, math.radians(it.get("angle", -60)), 0)
+            ob.location = (it.get("x", 0.0) * s, back + it.get("stand_off", 0.035) * s, z)
+        else:
+            raise ValueError(f"unknown back gear {kind}")
+        bpy.context.view_layer.update()
+        _parent_to_bone(ob, rig, it.get("bone", "spine03"))
+        print(f"  {kind} on the back")
+        out.append(ob)
+    return out
 
 
 # ---- Pose and helpers --------------------------------------------------------------------------------------

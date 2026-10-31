@@ -107,7 +107,7 @@ def make_mesh_final(ob):
         ob.data.uv_layers.remove(ob.data.uv_layers[-1])
     # MetaHuman body UVs sit in the second UDIM tile (u 1-2): bring them into 0-1, where the bake writes
     uv = ob.data.uv_layers[0].data
-    if len(uv):
+    if len(uv) and not ob.get("skin"):  # skin pieces keep the face's UVs for the face's own material
         du = math.floor(sum(d.uv.x for d in uv) / len(uv))
         dv = math.floor(sum(d.uv.y for d in uv) / len(uv))
         if du or dv:
@@ -240,7 +240,7 @@ def main():
     emblem_into_tabard()
     obs = garments()
     print("garments:", [o.name for o in obs])
-    slots = {}
+    slots, skin = {}, []
     for ob in obs:
         make_mesh_final(ob)
     obs = split_by_material(obs)
@@ -254,6 +254,10 @@ def main():
             ob.data.materials.clear()
             ob.data.materials.append(m)
             _remember(m)
+        if ob.get("skin"):
+            skin.append(ob.data.materials[0].name)
+            print(f"  {ob.name}: wears the face's skin material in Unreal")
+            continue
         r = bake(ob)
         if r:
             slots[r[0]] = r[1]
@@ -268,7 +272,7 @@ def main():
                              object_types={"ARMATURE", "MESH"}, add_leaf_bones=False, use_armature_deform_only=False,
                              bake_anim=False, mesh_smooth_type="FACE", use_tspace=True,
                              apply_scale_options="FBX_SCALE_NONE", global_scale=1.0)
-    json.dump({"slots": slots}, open(os.path.join(OUT, "outfit.json"), "w"), indent=2)
+    json.dump({"slots": slots, "skin": skin}, open(os.path.join(OUT, "outfit.json"), "w"), indent=2)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "outfit_baked.blend"))
     print("DONE", len(slots), "materials")
 

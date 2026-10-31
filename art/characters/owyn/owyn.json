@@ -1,0 +1,335 @@
+{
+  "name": "owyn",
+  "title": "Owyn Beleforte",
+  "notes": "Nineteen, average height, slightly soft noble build; boyish open face, rounder cheeks, fair skin, wide eyes; sandy light-brown hair in a low ponytail, clean-shaven. Blue-and-tan tunic and travel vest, heavy travel pack, wooden quarterstaff.",
+  "phenotype": {
+    "gender": 1.0,
+    "age": 0.37,
+    "muscle": 0.42,
+    "weight": 0.52,
+    "proportions": 0.6,
+    "height": 0.48,
+    "cupsize": 0.5,
+    "firmness": 0.5,
+    "race": {
+      "caucasian": 1.0,
+      "african": 0.0,
+      "asian": 0.0
+    }
+  },
+  "targets": {
+    "head-round": 0.35,
+    "head-fat-incr": 0.2,
+    "l-cheek-volume-incr": 0.45,
+    "r-cheek-volume-incr": 0.45,
+    "l-cheek-bones-decr": 0.2,
+    "r-cheek-bones-decr": 0.2,
+    "chin-prominent-decr": 0.2,
+    "chin-width-decr": 0.1,
+    "chin-bones-decr": 0.3,
+    "nose-scale-vert-decr": 0.2,
+    "nose-point-up": 0.25,
+    "nose-scale-horiz-decr": 0.1,
+    "nose-hump-decr": 0.3,
+    "l-eye-scale-incr": 0.5,
+    "r-eye-scale-incr": 0.5,
+    "l-eye-height2-incr": 0.3,
+    "r-eye-height2-incr": 0.3,
+    "mouth-upperlip-volume-incr": 0.1,
+    "eyebrows-angle-up": 0.15,
+    "neck-scale-horiz-decr": 0.15,
+    "measure-shoulder-dist-decr": 0.1
+  },
+  "skin": "young_caucasian_male/young_caucasian_male.mhmat",
+  "tan": [
+    0.97,
+    0.88,
+    0.82
+  ],
+  "eyes": "high-poly/high-poly.mhclo",
+  "eye_material": "blue",
+  "eyebrows": "eyebrow009/eyebrow009.mhclo",
+  "eyelashes": "eyelashes02/eyelashes02.mhclo",
+  "hair": "ponytail01/ponytail01.mhclo",
+  "hair_color": [
+    0.45,
+    0.32,
+    0.18
+  ],
+  "teeth": "teeth_base/teeth_base.mhclo",
+  "tongue": "tongue01/tongue01.mhclo",
+  "pose": {
+    "upperarm01.L": [
+      0.14,
+      0.02,
+      -1.0
+    ],
+    "lowerarm01.L": [
+      0.06,
+      -0.14,
+      -1.0
+    ],
+    "upperarm01.R": [
+      -0.14,
+      0.02,
+      -1.0
+    ],
+    "lowerarm01.R": [
+      -0.06,
+      -0.14,
+      -1.0
+    ]
+  },
+  "outfit": [
+    {
+      "name": "tunic",
+      "kind": "cloth",
+      "color": [
+        0.035,
+        0.06,
+        0.15
+      ],
+      "offset": 0.004,
+      "bones": [
+        "spine*",
+        "breast*",
+        "clavicle*",
+        "shoulder01*",
+        "upperarm*",
+        "lowerarm*",
+        "neck01",
+        "pelvis*",
+        "upperleg01*"
+      ],
+      "zmin": 0.5,
+      "zmax": 0.855
+    },
+    {
+      "name": "trousers",
+      "kind": "cloth",
+      "color": [
+        0.11,
+        0.085,
+        0.06
+      ],
+      "offset": 0.003,
+      "bones": [
+        "pelvis*",
+        "upperleg*",
+        "lowerleg*",
+        "root",
+        "spine05"
+      ],
+      "zmin": 0.12,
+      "zmax": 0.6,
+      "include_groups": [
+        "genitals"
+      ],
+      "threshold": 0.35
+    },
+    {
+      "name": "boots",
+      "kind": "leather",
+      "color": [
+        0.09,
+        0.06,
+        0.035
+      ],
+      "offset": 0.012,
+      "thickness": 0.004,
+      "bones": [
+        "lowerleg*",
+        "foot*"
+      ],
+      "zmin": 0.035,
+      "zmax": 0.3,
+      "hide_bones": [
+        "foot*",
+        "toe*"
+      ],
+      "material": {
+        "rough": 0.6,
+        "coat": 0.08,
+        "bump": 0.25
+      },
+      "trim": {
+        "color": [
+          0.03,
+          0.017,
+          0.01
+        ],
+        "width": 0.5,
+        "metal": 0.0,
+        "rough": 0.55,
+        "lift": 0.001,
+        "thickness": 0.003,
+        "top_only": true
+      },
+      "last": {
+        "object": "shoes03",
+        "offset": 0.0025,
+        "blend": 0.05,
+        "relax": 4,
+        "top": 0.13
+      }
+    },
+    {
+      "name": "vest",
+      "kind": "leather",
+      "color": [
+        0.2,
+        0.135,
+        0.07
+      ],
+      "offset": 0.011,
+      "thickness": 0.003,
+      "bones": [
+        "spine*",
+        "breast*",
+        "clavicle*",
+        "pelvis*"
+      ],
+      "zmin": 0.52,
+      "zmax": 0.8,
+      "material": {
+        "rough": 0.75,
+        "coat": 0.0,
+        "bump": 0.4
+      }
+    }
+  ],
+  "clothes": [
+    {
+      "asset": "shoes03/shoes03.mhclo",
+      "material": {
+        "kind": "leather",
+        "color": [
+          0.09,
+          0.06,
+          0.035
+        ],
+        "overrides": {
+          "rough": 0.6,
+          "coat": 0.08,
+          "bump": 0.25
+        }
+      }
+    }
+  ],
+  "belt": {
+    "z": 0.57,
+    "width": 0.038,
+    "thickness": 0.005,
+    "color": [
+      0.12,
+      0.08,
+      0.045
+    ],
+    "material": {
+      "rough": 0.6,
+      "coat": 0.05
+    },
+    "over": [
+      "tunic",
+      "vest",
+      "trousers"
+    ],
+    "buckle_angle": 0.12,
+    "buckle_radius": 0.026,
+    "buckle_wire": 0.0045,
+    "buckle_color": [
+      0.72,
+      0.72,
+      0.74
+    ],
+    "tail": 0.18,
+    "bone": "root"
+  },
+  "back": [
+    {
+      "kind": "pack",
+      "z": 0.66,
+      "size": [
+        0.3,
+        0.15,
+        0.36
+      ],
+      "color": [
+        0.2,
+        0.13,
+        0.07
+      ]
+    },
+    {
+      "kind": "staff",
+      "z": 0.58,
+      "angle": 32,
+      "length": 1.75,
+      "radius": 0.017,
+      "stand_off": 0.21
+    }
+  ],
+  "metahuman": {
+    "preset": "Victor",
+    "conform": false,
+    "borrow_garments": false,
+    "body": {
+      "height": 175.0,
+      "across_shoulder": "x1.0",
+      "waist": "x1.0",
+      "hip": "x0.95",
+      "muscularity": 0.25
+    },
+    "skin": {
+      "roughness": 1.1,
+      "show_top_underwear": false,
+      "u": 0.2,
+      "v": 0.5,
+      "face_texture": 0
+    },
+    "clear_slots": [
+      "Beard",
+      "Mustache",
+      "Outfits"
+    ],
+    "grooms": {
+      "Hair": "Hair/WI_Hair_S_LowPonytail",
+      "Eyebrows": "Eyebrows/WI_Eyebrows_M_Natural",
+      "Eyelashes": "Eyelashes/WI_Eyelashes_S_Thin",
+      "Peachfuzz": "Peachfuzz/WI_Peachfuzz_M_Thin"
+    },
+    "hair_params": {
+      "Hair": {
+        "Melanin": 0.42,
+        "Redness": 0.35
+      },
+      "Eyebrows": {
+        "Melanin": 0.5,
+        "Redness": 0.3
+      }
+    }
+  },
+  "metahuman_outfit": {
+    "outfit": [
+      {
+        "name": "boots",
+        "zmin": -0.01,
+        "last": {
+          "object": "shoes03",
+          "offset": 0.004,
+          "blend": 0.015,
+          "relax": 4,
+          "top": 0.08,
+          "outer_only": true,
+          "floor": 0.05
+        },
+        "bones": [
+          "lowerleg*",
+          "foot*",
+          "toe*"
+        ]
+      }
+    ],
+    "shoe_cut": 0.065
+  }
+}

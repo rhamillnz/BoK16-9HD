@@ -31,11 +31,20 @@ ev.to_mesh_clear()
 # feet: body vertices weighted to the foot and toe bones, posed
 names = [g.name for g in body.vertex_groups]
 feet = {"left": [], "right": []}
+# the body's shaped, posed vertices: with the masks that hide skin under the clothes switched off, so the evaluated
+# mesh keeps every vertex (otherwise the counts differ and only the unshaped base mesh would be measured)
+masks = [m for m in body.modifiers if m.type == "MASK" and m.show_viewport]
+for m in masks:
+    m.show_viewport = False
+dg = bpy.context.evaluated_depsgraph_get()
+dg.update()
 evb = body.evaluated_get(dg)
 for v in body.data.vertices:
     w = sum(g.weight for g in v.groups if names[g.group].startswith(("foot", "toe")))
     if w > 0.5:
-        p = body.matrix_world @ evb.data.vertices[v.index].co if len(evb.data.vertices) == len(body.data.vertices) else body.matrix_world @ v.co
+        if len(evb.data.vertices) != len(body.data.vertices):
+            raise RuntimeError("the evaluated body has lost vertices; cannot measure its feet")
+        p = body.matrix_world @ evb.data.vertices[v.index].co
         feet["left" if p.x > 0 else "right"].append(p)
 box = {k: {"min": [min(p[i] for p in ps) for i in range(3)], "max": [max(p[i] for p in ps) for i in range(3)]}
        for k, ps in feet.items()}
