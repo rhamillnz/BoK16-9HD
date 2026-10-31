@@ -18,6 +18,7 @@ from bl_ext.blender_org.mpfb.services.objectservice import ObjectService
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mpfb_outfit as outfit  # noqa: E402
+import face_fit  # noqa: E402
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 SPEC_PATH, OUT = os.path.abspath(argv[0]), os.path.abspath(argv[1])
@@ -245,6 +246,8 @@ objs = relatives(basemesh)
 by_type = dress(objs)
 dims = basemesh.dimensions
 height = max(dims.z, 1.0)
+if spec.get("face_fit"):
+    face_fit.fit(basemesh, basemesh.parent, spec["face_fit"], os.path.dirname(SPEC_PATH), by_type, OUT)
 wear(by_type, height)
 print(f"BUILT {NAME}: height {height:.3f} m, objects {[o.name for o in objs]}")
 setup_render(height)

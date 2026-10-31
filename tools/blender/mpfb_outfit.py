@@ -72,6 +72,29 @@ MATERIAL_KINDS = {
 }
 
 
+def _mottle(mat, spec):
+    """Blotch a material's base colour toward a second colour with large soft noise (stains, faded dye)."""
+    nt = mat.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    noise = nt.nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = spec.get("scale", 3.0)
+    noise.inputs["Detail"].default_value = 6.0
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    lo, hi = spec.get("range", (0.45, 0.62))
+    ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[1].position = lo, hi
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    src = bsdf.inputs["Base Color"]
+    if src.is_linked:
+        nt.links.new(src.links[0].from_socket, mix.inputs[6])
+    else:
+        mix.inputs[6].default_value = src.default_value
+    mix.inputs[7].default_value = (*spec["color"], 1.0)
+    nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], mix.inputs[0])
+    nt.links.new(mix.outputs[2], src)
+
+
 def material(name, kind, color, **overrides):
     return _material(name, color, **(MATERIAL_KINDS[kind] | overrides))
 
@@ -303,6 +326,8 @@ def garment(rest, body, rig, part, height, skin, covered):
         dl = bm.verts.layers.deform.active
         idx = [g.index for g in body.vertex_groups if any(fnmatch.fnmatch(g.name, p) for p in _expand(part["smooth_bones"]))]
         soft = [v for v in bm.verts if dl and sum(v[dl].get(i, 0.0) for i in idx) > 0.3]
+        if part.get("pin_edge"):  # keep the hem where it was cut so smoothing cannot shrink the garment
+            soft = [v for v in soft if not v.is_boundary]
         for _ in range(part.get("smooth_iterations", 25)):
             bmesh.ops.smooth_vert(bm, verts=soft, factor=0.6, use_axis_x=True, use_axis_y=True, use_axis_z=True)
         bm.normal_update()
@@ -525,6 +550,7 @@ def moustache(rest, body, rig, spec, skin):
     hair.parametrization = "MELANIN"
     hair.inputs["Melanin"].default_value = spec.get("melanin", 0.6)
     hair.inputs["Melanin Redness"].default_value = spec.get("redness", 0.75)
+    hair.inputs["Random Color"].default_value = spec.get("grey", 0.0)  # per-hair melanin spread: salt and pepper
     hair.inputs["Roughness"].default_value = 0.35
     nt.links.new(hair.outputs[0], nt.nodes["Material Output"].inputs["Surface"])
     cv.materials.append(mat)
@@ -777,12 +803,35 @@ def cloak(pts, rig, spec, height, surfaces=None):
     verts = [v for row in grid for v in row]
     faces = [(r * cols + c, r * cols + c + 1, (r + 1) * cols + c + 1, (r + 1) * cols + c)
              for r in range(rows - 1) for c in range(cols - 1)]
+    tat = spec.get("tatter")
+    if tat:
+        # a ragged hem: strips of a few columns each torn off to a random depth
+        trng = random.Random(tat.get("seed", 3))
+        depth_rows = tat.get("depth", 0.12) * height / max(1e-6, top - bottom) * (rows - 1)
+        torn, c = [], 0
+        while c < cols - 1:
+            w = trng.randint(1, tat.get("strip", 4))
+            d = depth_rows * trng.random() ** tat.get("bias", 1.6)
+            torn += [d] * w
+            c += w
+        faces = [f for f, (r, c) in zip(faces, [(r, c) for r in range(rows - 1) for c in range(cols - 1)])
+                 if r < rows - 1 - torn[c]]
     mesh.from_pydata(verts, [], faces)
+    if tat:
+        used = {i for f in mesh.polygons for i in f.vertices}
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.index not in used], context="VERTS")
+        bm.to_mesh(mesh)
+        bm.free()
     for p in mesh.polygons:
         p.use_smooth = True
     ob = bpy.data.objects.new("cloak", mesh)
     bpy.context.scene.collection.objects.link(ob)
-    ob.data.materials.append(material("cloak", "wool", spec["color"]))
+    cmat = material("cloak", "wool", spec["color"])
+    if spec.get("mottle"):
+        _mottle(cmat, spec["mottle"])
+    ob.data.materials.append(cmat)
     smooth = ob.modifiers.new("Smooth", "SMOOTH")
     smooth.factor, smooth.iterations = 0.5, 3
     sol = ob.modifiers.new("Thickness", "SOLIDIFY")
@@ -810,6 +859,37 @@ def cloak(pts, rig, spec, height, surfaces=None):
         bpy.context.scene.collection.objects.link(fur)
         fur.data.materials.append(material("fur", "fur", spec["fur"]["color"]))
         _parent_to_bone(fur, rig, spec.get("bone", "spine01"))
+    if spec.get("cowl"):
+        # a hood worn down, bunched round the neck like a thick scarf: two lumpy rings closed at the front
+        cw = spec["cowl"]
+        neck = grid[0]
+        c0 = Vector((0.0, cy, 0.0))
+        parts = []
+        for k, (grow, dz, th) in enumerate(cw.get("rings", [(0.012, 0.0, 0.03), (0.026, -0.035, 0.034)])):
+            curve = bpy.data.curves.new(f"cowl{k}", "CURVE")
+            curve.dimensions = "3D"
+            curve.bevel_depth = th
+            curve.bevel_resolution = 4
+            sp = curve.splines.new("NURBS")
+            ring = neck[::3]
+            sp.points.add(len(ring) - 1)
+            for i, v in enumerate(ring):
+                d = Vector((v.x, v.y - cy, 0)).normalized()
+                wob = 1.0 + 0.25 * math.sin(i * 1.7 + k * 2.0)
+                sp.points[i].co = (v.x + d.x * grow * wob, v.y + d.y * grow * wob,
+                                   v.z + dz - 0.01 * math.sin(i * 0.9 + k), 1.0)
+            sp.use_cyclic_u = True
+            sp.order_u = 4
+            co = bpy.data.objects.new(f"cowl{k}", curve)
+            bpy.context.scene.collection.objects.link(co)
+            co.data.materials.append(cmat)
+            bpy.context.view_layer.objects.active = co
+            bpy.ops.object.select_all(action="DESELECT")
+            co.select_set(True)
+            bpy.ops.object.convert(target="MESH")
+            parts.append(bpy.context.object)
+        cowl = _join(parts, "cowl")
+        _parent_to_bone(cowl, rig, spec.get("bone", "spine01"))
     if spec.get("clasp"):
         silver = _material("clasp", spec["clasp"].get("color", (0.8, 0.8, 0.82)), rough=0.3, metal=1.0)
         ends = [grid[0][0], grid[0][-1]]
