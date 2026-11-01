@@ -1,6 +1,7 @@
 """Rig a sheet-built character (hy_build.sh's merged.blend) onto the game's party skeleton and animations.
 
 blender --background --python rig_sheet.py -- <merged.blend> <party.glb> <out.glb> [--tris 40000] [--preview DIR]
+                                                                  [--head-scale 0.9]
 
 The party model (public/models/party/<name>.glb) supplies the 65-bone rig in its T-pose rest, its seven clips and
 its hand-held weapon. Its body meshes are only used as a weight source and are dropped:
@@ -32,6 +33,7 @@ def opt(name, default):
 
 TRIS = int(opt("--tris", 40000))
 PREVIEW = opt("--preview", None)
+HEAD_SCALE = float(opt("--head-scale", 1.0))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=os.path.abspath(party_glb))
@@ -171,6 +173,13 @@ print(f"{(t > 0.5).mean() * 100:.0f}% of vertices follow the hips")
 order = np.argsort(-bw, 1)[:, 4:]
 np.put_along_axis(bw, order, 0, 1)
 bw /= np.maximum(bw.sum(1, keepdims=True), 1e-8)
+# the sheets draw big, stylised heads: shrink the head about the top of the neck, fading out down the neck with
+# the head bone's weight so there is no seam
+if HEAD_SCALE != 1:
+    piv = np.array(rig.data.bones["Head"].head_local[:])
+    k = 1 - (1 - HEAD_SCALE) * bw[:, names.index("Head")]
+    bco = piv + (bco - piv) * k[:, None]
+    print(f"head scaled to {HEAD_SCALE:.2f}")
 
 # ---------------------------------------------------------------- un-pose into the rig's rest
 mats = np.array([np.array(rig.pose.bones[n].matrix @ rig.data.bones[n].matrix_local.inverted())
