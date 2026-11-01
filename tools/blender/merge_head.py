@@ -1,6 +1,6 @@
 """Swap a sheet-built body's head for the sharper head made from the head sheet.
 
-blender --background --python merge_head.py -- <body_painted.blend> <ref/head dir> <out .blend> [--neck 0.05] [--head-tex DIR] [--no-backfill]
+blender --background --python merge_head.py -- <body_painted.blend> <ref/head dir> <out .blend> [--neck 0.05] [--head-tex DIR] [--no-backfill] [--reach 0.035] [--body-neck 0.005]
 
 Landmarks found on a front render of the body's face and on the head sheet's front photo give a similarity transform
 that puts the head mesh (ref_head.py's head_clean.blend, painted with the head photos) onto the body. The body is cut
@@ -102,7 +102,9 @@ head.data.transform(M)
 
 # cut: body below the chin, head below the chin minus an overlap
 chin = min(p[2] for p in (body_point(*blm["points"][i][:2]) for i in (152, 148, 377)) if p is not None)
-cut_body = chin - 0.005 * H / 1.8
+# --body-neck: how far below the chin the body's own neck is cleared where the head covers it (keep it a little
+# less than --neck so the two still overlap)
+cut_body = chin - (float(argv[argv.index("--body-neck") + 1]) if "--body-neck" in argv else 0.005) * H / 1.8
 cut_head = chin - neck * H / 1.8
 
 
@@ -116,7 +118,7 @@ def keep_above(ob, z, above=True):
 # reach (close to the head mesh), so the hood, cowl and crossbow beside the head stay
 hb = BVHTree.FromPolygons([v.co.copy() for v in head.data.vertices], [tuple(p.vertices) for p in head.data.polygons])
 bm = bmesh.new(); bm.from_mesh(body.data); bm.verts.ensure_lookup_table()
-reach = spec_reach = 0.035 * H / 1.8
+reach = (float(argv[argv.index("--reach") + 1]) if "--reach" in argv else 0.035) * H / 1.8
 gone = [v for v in bm.verts if v.co.z > cut_body and (hb.find_nearest(v.co, reach)[0] is not None)]
 bmesh.ops.delete(bm, geom=gone, context="VERTS")
 bm.to_mesh(body.data); bm.free()

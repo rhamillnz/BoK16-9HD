@@ -9,10 +9,10 @@ PY=/c/Users/user/ml/Hunyuan3D-2/.venv/Scripts/python
 B="/c/Program Files/Blender Foundation/Blender 5.2/blender.exe"
 T=C:/BoK16-9HD/tools
 mkdir -p $G/ref/hypaint $G/ref/head_hy
-[ -f $G/ref/hypaint/head.glb ] || $PY $T/refs/hy_paint.py $G/ref/mesh/head_mv.glb $G/ref/views/$hf.png $G/ref/views/${hf}_mask.png $G/ref/hypaint/head.glb --faces 120000
+[ -f $G/ref/hypaint/head_low.glb ] || $PY $T/refs/hy_paint.py $G/ref/mesh/head_mv.glb $G/ref/views/$hf.png $G/ref/views/${hf}_mask.png $G/ref/hypaint/head_low.glb --faces 120000 --low
 [ -f $G/ref/hypaint/body_hi.glb ] || $PY $T/refs/hy_paint.py $G/ref/mesh/body_mv.glb $G/ref/views/$bf.png $G/ref/views/${bf}_mask.png $G/ref/hypaint/body_hi.glb --faces 150000
-"$B" --background --python $T/blender/glb_to_blend.py -- $G/ref/hypaint/head.glb $G/ref/head_hy/body_painted.blend --min-part 0.1
+"$B" --background --python $T/blender/glb_to_blend.py -- $G/ref/hypaint/head_low.glb $G/ref/head_hy/body_painted.blend --min-part 0.1
 "$B" --background --python $T/blender/glb_to_blend.py -- $G/ref/hypaint/body_hi.glb $G/ref/hypaint/body_hi.blend --min-part 0.02
-"$B" --background --python $T/blender/merge_head.py -- $G/ref/hypaint/body_hi.blend $G/ref/head $G/ref/hypaint/merged.blend --head-tex head_hy --no-backfill
+"$B" --background --python $T/blender/merge_head.py -- $G/ref/hypaint/body_hi.blend $G/ref/head $G/ref/hypaint/merged.blend --head-tex head_hy --no-backfill --neck 0.10 --body-neck 0.06
 "$B" --background --python $T/blender/render_sheet3d.py -- $G/ref/hypaint/merged.blend $G/renders/hypaint_v2 $c $h --emit 0.4
 echo "BUILT $c"
