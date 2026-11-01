@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Krondor Character Viewer</title>
+    <link rel="stylesheet" href="/src/characters/characters.css" />
+  </head>
+  <body>
+    <aside id="side">
+      <header>
+        <h1>Character Viewer</h1>
+        <p class="sub">The rigged models as the game loads them, on WebGPU</p>
+      </header>
+      <section>
+        <h2>Model</h2>
+        <div id="models" class="models"></div>
+        <p class="hint">Or drop any .glb file on the view.</p>
+      </section>
+      <section>
+        <h2>Animation</h2>
+        <div id="clips" class="chips"></div>
+        <div class="row">
+          <button id="play" type="button" aria-pressed="true">Pause</button>
+          <label
+            >Speed
+            <select id="speed">
+              <option>0.25</option>
+              <option>0.5</option>
+              <option selected>1</option>
+              <option>2</option>
+            </select></label
+          >
+        </div>
+        <input id="time" type="range" min="0" max="1" step="0.001" value="0" aria-label="Clip time" />
+        <div id="clock" class="mono"></div>
+      </section>
+      <section>
+        <h2>Camera</h2>
+        <div id="views" class="chips"></div>
+        <label class="check"><input id="spin" type="checkbox" /> Turntable</label>
+      </section>
+      <section>
+        <h2>Show</h2>
+        <label class="check"><input id="lineup" type="checkbox" /> Lineup of the three Hunyuan3D models</label>
+        <label class="check"><input id="sheet" type="checkbox" /> Sheet beside the model</label>
+        <label class="check"><input id="skeleton" type="checkbox" /> Skeleton</label>
+        <label class="check"><input id="wire" type="checkbox" /> Wireframe</label>
+        <label class="check"><input id="ruler" type="checkbox" checked /> Height ruler</label>
+        <label class="check"><input id="weapon" type="checkbox" checked /> Hand weapon</label>
+        <label
+          >Light
+          <select id="light">
+            <option value="studio">Studio</option>
+            <option value="day">Daylight</option>
+            <option value="dusk">Dusk</option>
+            <option value="flat">Flat (texture only)</option>
+          </select></label
+        >
+      </section>
+      <section>
+        <h2>Model facts</h2>
+        <dl id="facts" class="facts"></dl>
+      </section>
+    </aside>
+    <main id="main">
+      <div id="stage"></div>
+      <figure id="sheetPanel" hidden><img id="sheetImg" alt="The character's Gemini turnaround sheet" /></figure>
+      <div id="status" class="mono"></div>
+    </main>
+    <script type="module" src="/src/characters/main.ts"></script>
+  </body>
+</html>

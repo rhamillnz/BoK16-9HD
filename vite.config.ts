@@ -111,13 +111,33 @@ function musicNotes(): Plugin {
   };
 }
 
+// The Gemini character sheets (art/characters/<name>/*.jpg|png) for the character viewer, dev only, read-only,
+// e.g. /character-sheets/gorath/Character%20turnaround%20sheet%20with%20head.jpg.
+function serveCharacterSheets(): Plugin {
+  const root = path.resolve('art/characters');
+  return {
+    name: 'serve-character-sheets',
+    configureServer(server) {
+      server.middlewares.use('/character-sheets/', (req, res) => {
+        const file = path.resolve(root, decodeURIComponent((req.url ?? '').split('?')[0] ?? '').replace(/^\/+/, ''));
+        if (!file.startsWith(root + path.sep) || !/\.(jpe?g|png)$/i.test(file) || !existsSync(file)) {
+          res.statusCode = 404;
+          return res.end();
+        }
+        res.setHeader('Content-Type', /\.png$/i.test(file) ? 'image/png' : 'image/jpeg');
+        createReadStream(file).pipe(res);
+      });
+    },
+  };
+}
+
 export default defineConfig({
   base: './', // relative asset URLs: the build works from any static host or sub-path
-  plugins: [serveGameData(), serveArt(), serveDerivedMusic(), musicNotes()],
+  plugins: [serveGameData(), serveArt(), serveDerivedMusic(), musicNotes(), serveCharacterSheets()],
   build: {
     target: 'es2022',
     rollupOptions: {
-      input: { viewer: 'index.html', game: 'game.html' },
+      input: { viewer: 'index.html', game: 'game.html', characters: 'characters.html' },
     },
   },
 });
