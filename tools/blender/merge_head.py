@@ -173,5 +173,6 @@ body.select_set(True); head.select_set(True)
 bpy.context.view_layer.objects.active = body
 bpy.ops.object.join()
 bpy.context.object.name = "ref_body"
+bpy.context.object["chin_z"] = chin  # rig_sheet.py: the jaw line, so the whole face follows the head bone
 bpy.ops.wm.save_as_mainfile(filepath=out_p)
 print("DONE")

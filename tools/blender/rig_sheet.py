@@ -95,6 +95,7 @@ s = old_h / (hi[2] - lo[2])
 pel = rig.data.bones["pelvis"].head_local
 headv = co[co[:, 2] > hi[2] - 0.13 * (hi[2] - lo[2])]
 cx, cy = float(np.median(headv[:, 0])), float(np.median(headv[:, 1]))
+chin_z = (body["chin_z"] - lo[2]) * s + V0[:, 2].min() if "chin_z" in body else None
 body.data.transform(Matrix.Translation((0, 0, V0[:, 2].min())) @ Matrix.Diagonal((s, s, s, 1))
                     @ Matrix.Translation((-cx, -cy, -lo[2])))
 ntri = sum(len(p.vertices) - 2 for p in body.data.polygons)
@@ -173,6 +174,29 @@ print(f"{(t > 0.5).mean() * 100:.0f}% of vertices follow the hips")
 order = np.argsort(-bw, 1)[:, 4:]
 np.put_along_axis(bw, order, 0, 1)
 bw /= np.maximum(bw.sum(1, keepdims=True), 1e-8)
+# head and neck weights by position, not copied: under the chin the nearest old surface is the old collar and
+# shoulders, and a chin that copies neck or arm weights lags behind the face when the head turns (a stretched,
+# smeared jaw). Everything from the chin up follows the head bone alone, fading to the neck over 3 cm below it and
+# then to the upper spine. Packs and crossbows behind the head keep their own weights. With no chin measured (older
+# merges) the head bone's height stands in for it.
+hb = rig.data.bones["Head"].head_local
+neck_z = rig.data.bones["neck_01"].head_local.z
+u = old_h / 1.8
+rel = bco - np.array(hb[:])
+c = (chin_z - hb.z) if chin_z is not None else 0.0
+# down to the bottom of the neck the painted head brings with it (merge_head.py --neck, 10 cm below the chin):
+# anything lower keeps the old body's weights, and under the chin those are the old head's
+low = min(neck_z - 0.03 * u, hb.z + c - 0.12 * u)
+up = (bco[:, 2] > low) & (np.hypot(rel[:, 0], rel[:, 1]) < 0.16 * u) & (rel[:, 1] < 0.11 * u)
+t_head = np.clip((rel[:, 2] - c + 0.03 * u) / (0.03 * u), 0, 1)
+t_neck = np.clip((bco[:, 2] - neck_z + 0.03 * u) / (0.05 * u), 0, 1)
+hw = np.zeros((up.sum(), len(names)), np.float32)
+hw[:, names.index("Head")] = t_head[up]
+hw[:, names.index("neck_01")] = (1 - t_head[up]) * t_neck[up]
+hw[:, names.index("spine_03")] = (1 - t_head[up]) * (1 - t_neck[up])
+bw[up] = hw
+print(f"{up.sum()} head and neck vertices weighted by position; chin {c:+.3f} m from the head bone, "
+      f"{(t_head[up] == 1).sum()} on the head alone")
 # the sheets draw big, stylised heads: shrink the head about the top of the neck, fading out down the neck with
 # the head bone's weight so there is no seam
 if HEAD_SCALE != 1:
