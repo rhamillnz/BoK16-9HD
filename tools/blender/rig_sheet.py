@@ -1,7 +1,7 @@
 """Rig a sheet-built character (hy_build.sh's merged.blend) onto the game's party skeleton and animations.
 
 blender --background --python rig_sheet.py -- <merged.blend> <party.glb> <out.glb> [--tris 40000] [--preview DIR]
-                                                                  [--head-scale 0.9]
+                                                                  [--head-scale 0.9] [--add-feet]
 
 The party model (public/models/party/<name>.glb) supplies the 65-bone rig in its T-pose rest, its seven clips and
 its hand-held weapon. Its body meshes are only used as a weight source and are dropped:
@@ -34,6 +34,7 @@ def opt(name, default):
 TRIS = int(opt("--tris", 40000))
 PREVIEW = opt("--preview", None)
 HEAD_SCALE = float(opt("--head-scale", 1.0))
+ADD_FEET = "--add-feet" in argv
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=os.path.abspath(party_glb))
@@ -104,6 +105,69 @@ if ntri > TRIS:
     bpy.context.view_layer.objects.active = body
     bpy.ops.object.modifier_apply(modifier="dec")
 print(f"sheet mesh: x{s:.3f} to {old_h:.3f} m, {sum(len(p.vertices) - 2 for p in body.data.polygons)} tris")
+
+# ---------------------------------------------------------------- feet the sheet never showed
+# A sheet that hides the feet (Owyn's boots stand in ground mist) gives boots cut off flat at the ground, which look
+# sunk into it. --add-feet puts a plain shoe under each boot: a half-ellipsoid with a flat sole from the back of the
+# boot stump to just past the rig's ball bone, lower at the toe. Each new vertex takes the texture coordinate of the
+# nearest point of the boot (so the shoe is painted in the boot's own leather), and the weights are copied from the
+# party model's feet below like everything else.
+if ADD_FEET:
+    from mathutils.interpolate import poly_3d_calc
+    me = body.data
+    sbvh = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
+    uvl = me.uv_layers.active.data
+    ground = V0[:, 2].min()
+    u = old_h / 1.8
+    allco = np.array([v.co[:] for v in me.vertices])
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    uv = bm.loops.layers.uv.active
+    for side in ("l", "r"):
+        f = np.array(rig.data.bones[f"foot_{side}"].head_local[:])
+        b = np.array(rig.data.bones[f"ball_{side}"].head_local[:])
+        d = (b - f)[:2] / np.linalg.norm((b - f)[:2])
+        n = np.array([-d[1], d[0]])
+        near = (allco[:, 2] < ground + 0.06 * u) & (np.hypot(*(allco[:, :2] - f[:2]).T) < 0.13 * u)
+        stump = allco[near, :2]
+        along, across = (stump - f[:2]) @ d, (stump - f[:2]) @ n
+        w = (np.percentile(across, 97) - np.percentile(across, 3)) / 2
+        c = stump.mean(0)
+        heel = f[:2] + d * np.percentile(along, 5) + n * np.median(across)
+        toe = b[:2] + d * 0.07 * u + n * np.median(across)
+        L = np.linalg.norm(toe - heel)
+        mid, dd = (heel + toe) / 2, (toe - heel) / L
+        nn = np.array([-dd[1], dd[0]])
+        geom = bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=12, radius=1.0)
+        for v in geom["verts"]:
+            x, y, z = v.co
+            t = (x + 1) / 2  # heel 0 .. toe 1
+            h = (0.085 - 0.035 * t) * u
+            xy = mid + dd * x * L / 2 + nn * y * w * (1 - 0.15 * t * t)
+            v.co = Vector((xy[0], xy[1], ground + max(z, 0) * h))
+        for face in {fc for v in geom["verts"] for fc in v.link_faces}:
+            face.smooth = True
+            for loop in face.loops:
+                # sample the boot's outer wall 6 cm up, on the side this vertex lies (the toe takes the front of
+                # the boot), not its cut-off bottom, whose painted cap crosses texture seams
+                out = np.array(loop.vert.co[:2]) - c
+                out = out / np.linalg.norm(out) if np.linalg.norm(out) > 1e-6 else d
+                q = c + out * 3 * w
+                loc, _, fi, _ = sbvh.find_nearest(Vector((q[0], q[1], ground + 0.06 * u)))
+                poly = me.polygons[fi]
+                face.material_index = poly.material_index
+                wts = poly_3d_calc([me.vertices[i].co for i in poly.vertices], loc)
+                loop[uv].uv = sum((uvl[li].uv * wi for li, wi in zip(poly.loop_indices, wts)), Vector((0, 0)))
+            # a face whose corners landed on different texture islands would smear the whole atlas between them:
+            # give it one corner's colour
+            uvs = [lp[uv].uv.copy() for lp in face.loops]
+            if max((a_ - b_).length for a_ in uvs for b_ in uvs) > 0.03:
+                for lp in face.loops:
+                    lp[uv].uv = uvs[0]
+        print(f"shoe {side}: {L:.3f} m long, {2 * w:.3f} m wide")
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
 
 # ---------------------------------------------------------------- arm angle of the A-pose
 bco = np.array([v.co[:] for v in body.data.vertices])

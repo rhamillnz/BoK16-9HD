@@ -55,6 +55,7 @@ const VIEWS: [string, string, number][] = [
   ['Side', 'side', Math.PI / 2],
   ['Back', 'back', Math.PI],
   ['Face', 'face', Math.PI / 8],
+  ['Feet', 'feet', Math.PI / 3],
 ];
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -376,8 +377,17 @@ function frame(view: string): void {
         : box.getCenter(new THREE.Vector3()).setY(box.max.y - 0.1 * h);
     dist = Math.max(0.9, 0.5 * h);
   }
+  if (view === 'feet' && shown[0]) {
+    // Low and close on the soles, to see where they meet the ground.
+    target = new THREE.Vector3(shown[0].root.position.x, 0.12, 0);
+    dist = 1.1;
+  }
   controls.target.copy(target);
-  camera.position.set(target.x + Math.sin(az) * dist, target.y + dist * 0.06, target.z + Math.cos(az) * dist);
+  camera.position.set(
+    target.x + Math.sin(az) * dist,
+    target.y + dist * (view === 'feet' ? 0.15 : 0.06),
+    target.z + Math.cos(az) * dist,
+  );
   controls.update();
 }
 
@@ -502,6 +512,12 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 
+// ?model=/path/to.glb opens any model the dev server can reach; ?view=feet (or front, side, face...) picks the camera.
+const params = new URLSearchParams(location.search);
+const modelParam = params.get('model');
+if (modelParam) selected = { label: modelParam.split('/').pop() ?? modelParam, url: modelParam };
+const viewParam = params.get('view');
+if (viewParam && VIEWS.some((v) => v[1] === viewParam)) currentView = viewParam;
 setLight('studio');
 markSelected();
 resize();
