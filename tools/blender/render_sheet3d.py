@@ -26,9 +26,13 @@ ob.scale = (s, s, s)
 ob.location = (-cx * s, -cy * s, -lo[2] * s)
 for o in [o for o in bpy.data.objects if o is not ob]:
     bpy.data.objects.remove(o, do_unlink=True)
+EMIT = float(argv[argv.index("--emit") + 1]) if "--emit" in argv else 0.25
+if "--smooth" in argv:  # calm the generated surface's lumps: the photo paint already carries the shading
+    sm = ob.modifiers.new("smooth", "LAPLACIANSMOOTH")
+    sm.iterations = int(argv[argv.index("--smooth") + 1]); sm.lambda_factor = 0.5; sm.use_volume_preserve = True
 for mat in ob.data.materials:
     b = mat.node_tree.nodes["Principled BSDF"]
-    b.inputs["Emission Strength"].default_value = 0.25
+    b.inputs["Emission Strength"].default_value = EMIT
     b.inputs["Roughness"].default_value = 0.75
 
 sc = bpy.context.scene

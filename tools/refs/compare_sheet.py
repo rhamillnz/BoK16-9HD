@@ -20,7 +20,7 @@ ART = Path(f"C:/BoK16-9HD/art/characters/{n}")
 V = ART / "ref" / "views"
 mpfb = Path(a.mpfb or ART / "renders" / "mpfb_v2")
 mh = Path(a.mh or f"C:/BoK16-9HD-Unreal/staging/characters/{n}/mh_renders")
-s3d = Path(a.s3d or ART / "renders" / "sheet3d_v1")
+s3d = Path(a.s3d or ART / "renders" / "sheet3d_v2")
 
 
 def first(*names):

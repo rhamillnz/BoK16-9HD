@@ -52,7 +52,8 @@ def body_point(u, v):
 # head mesh and its landmarks
 align = json.load(open(os.path.join(head_dir, "align.json")))
 hlm = json.load(open(os.path.join(head_dir, "landmarks_front.json")))
-painted = os.path.join(head_dir, "..", "head_tex", "body_painted.blend")
+painted = os.path.join(head_dir, "..", argv[argv.index("--head-tex") + 1] if "--head-tex" in argv else "head_tex",
+                       "body_painted.blend")
 if os.path.exists(painted):  # the head baked from the head sheet (ref_body.py on the head mesh)
     with bpy.data.libraries.load(painted) as (src, dst):
         dst.objects = ["ref_body"]
@@ -121,6 +122,35 @@ bmesh.ops.delete(bm, geom=gone, context="VERTS")
 bm.to_mesh(body.data); bm.free()
 keep_above(head, cut_head, above=True)
 print(f"cut body at {cut_body:.3f}, head at {cut_head:.3f}; removed {len(gone)} body vertices")
+
+# the head sheets have no back view: paint the back of the head from the body sheet's back photo, which the head
+# now lines up with (body_align.json maps body space straight into that photo)
+body_dir = os.path.dirname(body_p)
+balign = json.load(open(os.path.join(body_dir, "body_align.json")))
+back_png = os.path.join(head_dir, "..", "views", "body_back.png")
+if "back" in balign and os.path.exists(back_png) and "photo" not in head.data.color_attributes:
+    bk = balign["back"]
+    im = bpy.data.images.load(back_png); w_, h_ = im.size
+    pxl = np.empty(w_ * h_ * 4, np.float32); im.pixels.foreach_get(pxl); bpy.data.images.remove(im)
+    pxl = pxl.reshape(h_, w_, 4)[::-1, :, :3]
+    hc = np.array([v.co[:] for v in head.data.vertices]); hn = np.array([v.normal[:] for v in head.data.vertices])
+    u = np.clip((bk["u0"] - hc[:, 0] / bk["scale"]).astype(int), 0, w_ - 1)
+    v = np.clip((bk["v0"] - hc[:, 2] / bk["scale"]).astype(int), 0, h_ - 1)
+    col = pxl[v, u]
+    col = np.where(col <= 0.04045, col / 12.92, ((col + 0.055) / 1.055) ** 2.4)
+    # back-facing, and above the ears' bottom (the collar and cowl keep the head sheet's paint)
+    wb = np.clip((hn[:, 1] - 0.05) / 0.4, 0, 1) * np.clip((hc[:, 2] - chin) / (0.03 * H / 1.8), 0, 1)
+    at = head.data.color_attributes.new("backfill", "FLOAT_COLOR", "POINT")
+    at.data.foreach_set("color", np.concatenate([col, wb[:, None]], 1).astype(np.float32).ravel())
+    nt = head.data.materials[0].node_tree
+    pb = nt.nodes["Principled BSDF"]
+    texn = [n for n in nt.nodes if n.type == "TEX_IMAGE"][0]
+    vc = nt.nodes.new("ShaderNodeVertexColor"); vc.layer_name = "backfill"
+    mx = nt.nodes.new("ShaderNodeMix"); mx.data_type = "RGBA"
+    nt.links.new(vc.outputs["Alpha"], mx.inputs[0])
+    nt.links.new(texn.outputs["Color"], mx.inputs[6]); nt.links.new(vc.outputs["Color"], mx.inputs[7])
+    nt.links.new(mx.outputs[2], pb.inputs["Base Color"]); nt.links.new(mx.outputs[2], pb.inputs["Emission Color"])
+    print(f"back of head from the body's back photo on {(wb > 0.5).mean() * 100:.0f}% of head vertices")
 
 if "photo" in head.data.color_attributes:  # head material: its painted vertex colours
     hm = bpy.data.materials.new("head_photo"); hm.use_nodes = True
