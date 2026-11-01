@@ -1,6 +1,6 @@
 """Swap a sheet-built body's head for the sharper head made from the head sheet.
 
-blender --background --python merge_head.py -- <body_painted.blend> <ref/head dir> <out .blend> [--neck 0.05]
+blender --background --python merge_head.py -- <body_painted.blend> <ref/head dir> <out .blend> [--neck 0.05] [--head-tex DIR] [--no-backfill]
 
 Landmarks found on a front render of the body's face and on the head sheet's front photo give a similarity transform
 that puts the head mesh (ref_head.py's head_clean.blend, painted with the head photos) onto the body. The body is cut
@@ -126,9 +126,11 @@ print(f"cut body at {cut_body:.3f}, head at {cut_head:.3f}; removed {len(gone)} 
 # the head sheets have no back view: paint the back of the head from the body sheet's back photo, which the head
 # now lines up with (body_align.json maps body space straight into that photo)
 body_dir = os.path.dirname(body_p)
-balign = json.load(open(os.path.join(body_dir, "body_align.json")))
+ap = os.path.join(body_dir, "body_align.json")
+balign = json.load(open(ap)) if os.path.exists(ap) else {}
 back_png = os.path.join(head_dir, "..", "views", "body_back.png")
-if "back" in balign and os.path.exists(back_png) and "photo" not in head.data.color_attributes:
+if ("back" in balign and os.path.exists(back_png) and "photo" not in head.data.color_attributes
+        and "--no-backfill" not in argv):
     bk = balign["back"]
     im = bpy.data.images.load(back_png); w_, h_ = im.size
     pxl = np.empty(w_ * h_ * 4, np.float32); im.pixels.foreach_get(pxl); bpy.data.images.remove(im)
