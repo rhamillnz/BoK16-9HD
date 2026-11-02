@@ -111,7 +111,7 @@ print(f"sheet mesh: x{s:.3f} to {old_h:.3f} m, {sum(len(p.vertices) - 2 for p in
 # A sheet that hides the feet (Owyn's boots stand in ground mist) gives boots cut off flat at the ground, which look
 # set in concrete. --add-feet does what the MetaHuman builds do: MakeHuman's shoes03 (CC0, the MPFB-fitted copy in
 # assets/shoes03, with the foot box it was fitted to) is mapped from that foot box onto the party model's own feet,
-# turned with them, and the boot shaft is narrowed down into the shoe's collar like a boot leg over a last. The shoe
+# turned with them, sized so the boot leg comes straight down onto it (tapering a little, never pinched). The shoe
 # is coloured from the boot's own leather; its weights come from the party model's feet below like everything else.
 if ADD_FEET:
     import json
@@ -155,8 +155,8 @@ if ADD_FEET:
     bm.from_mesh(me)
     orig = list(bm.verts)
     for side, key, sx in (("l", "left", 1), ("r", "right", -1)):
-        # the foot, from the rig's bones (the party model's own feet are cartoon-big): heel 5 cm behind the ankle,
-        # toes 7 cm past the ball, about 26 cm for a 1.8 m man; width and height keep the MPFB shoe's proportions
+        # the foot frame from the rig's bones (heel to toe along, outward across); the party model's own feet are
+        # cartoon-big, so the shoe is sized from the sheet's boot leg instead, which comes straight down onto it
         fb = np.array(rig.data.bones[f"foot_{side}"].head_local[:2])
         bb = np.array(rig.data.bones[f"ball_{side}"].head_local[:2])
         along = (bb - fb) / np.linalg.norm(bb - fb)  # heel to toe
@@ -164,44 +164,57 @@ if ADD_FEET:
         if np.sign(across[0]) != sx:
             across = -across  # toward the outside of the foot
         c = fb
+        z1 = ground + 0.18 * u
+        near = [v_ for v_ in orig if v_.co.z < z1 + 0.02 * u and v_.co.x * sx > 0
+                and np.hypot(*(np.array(v_.co[:2]) - fb)) < 0.2 * u]
+        sh = np.array([v_.co[:] for v_ in near])
+        sloc = np.c_[(sh[:, :2] - c) @ along, (sh[:, :2] - c) @ across]
+        top = np.abs(sh[:, 2] - z1) < 0.012 * u
+        slo, shi = sloc[top].min(0), sloc[top].max(0)  # the boot leg where the sheet still shapes it
+        # its hem 5 cm up, a little narrower than the leg above (a boot leg tapers to the ankle), never pinched
+        hc_, hh_ = (slo + shi) / 2, (shi - slo) / 2 * np.array([0.95, 0.88])
         a_ = boxes[key]
-        L = np.linalg.norm(bb - fb) + 0.12 * u
-        k = L / (a_["max"][1] - a_["min"][1])
-        W = (a_["max"][0] - a_["min"][0]) * k
-        lo = np.array([-0.05 * u, -W / 2, ground])
-        hi = np.array([L - 0.05 * u, W / 2, ground + (a_["max"][2] - a_["min"][2]) * k])
-        # the MPFB shoe in its foot's box (straight ahead: along = -y, across = outward x) onto this foot's box
+        # the MPFB shoe in its foot's box (straight ahead: along = -y, across = outward x), normalised
         m = sv[:, 0] > 0 if key == "left" else sv[:, 0] < 0
         v = sv[m]
         t_al = (a_["max"][1] - v[:, 1]) / (a_["max"][1] - a_["min"][1])
         ox = (v[:, 0] - a_["min"][0]) / (a_["max"][0] - a_["min"][0])
         t_ac = ox if key == "left" else 1 - ox
         t_z = (v[:, 2] - a_["min"][2]) / (a_["max"][2] - a_["min"][2])
-        xy = c + np.outer(lo[0] + t_al * (hi[0] - lo[0]), along) + np.outer(lo[1] + t_ac * (hi[1] - lo[1]), across)
-        z = lo[2] + t_z * (hi[2] - lo[2])
-        # the boot leg goes over the shoe: its hem stops 5 cm up (as in the MetaHuman build) wrapped 4% outside the
-        # shoe's own cross-section there (heel to instep), and it flares back to the sheet's loose boot by 15 cm; the
-        # shoe is cut off just above the hem, so only its sole and toe box show below the boot
-        loc = np.c_[(xy - c) @ along, (xy - c) @ across]
-        hem, cut = ground + 0.05 * k, ground + 0.065 * k
-        band = (z > hem - 0.005) & (z < cut + 0.005)
-        lo_, hi_ = loc[band].min(0), loc[band].max(0)
-        tc_, th_ = (lo_ + hi_) / 2, (hi_ - lo_) / 2 * 1.04
-        z1 = ground + 0.15 * u
-        near = [v_ for v_ in orig if v_.co.z < z1 and v_.co.x * sx > 0
-                and np.hypot(*(np.array(v_.co[:2]) - fb)) < 0.16 * u]
-        sh = np.array([v_.co[:] for v_ in near])
-        sloc = np.c_[(sh[:, :2] - c) @ along, (sh[:, :2] - c) @ across]
+        # scale it so its collar (heel to instep, 5-6.5 cm up) sits just inside the hem: the leg rests on the shoe
+        # the way the MetaHuman's trouser leg does, and the shoe is never smaller than a 29 cm boot for a 1.8 m man
+        # nor wider than 13 cm (a wider leg tapers in to it)
+        H = a_["max"][2] - a_["min"][2]
+        zz = t_z * H
+        band = (zz > 0.05) & (zz < 0.065)
+        clo = np.array([t_al[band].min(), t_ac[band].min()])
+        chi = np.array([t_al[band].max(), t_ac[band].max()])
+        L = max(0.29 * u, 2 * hh_[0] * 0.92 / (chi[0] - clo[0]))
+        W = min(0.13 * u, max(L * (a_["max"][0] - a_["min"][0]) / (a_["max"][1] - a_["min"][1]),
+                              2 * hh_[1] * 0.92 / (chi[1] - clo[1])))
+        hh_ = np.array([L, W]) * (chi - clo) / 2 / 0.92  # the hem 8% outside the collar, so its edge never shows
+        k = L / (a_["max"][1] - a_["min"][1])
+        q_al = hc_[0] + (t_al - (clo[0] + chi[0]) / 2) * L  # collar centred under the hem
+        q_ac = hc_[1] + (t_ac - (clo[1] + chi[1]) / 2) * W
+        xy = c + np.outer(q_al, along) + np.outer(q_ac, across)
+        z = ground + zz * k
+        hem, cut = ground + 0.05 * k, ground + 0.058 * k
+        # the boot leg: each height's section goes straight from the sheet's shape at z1 to the hem, linearly, and
+        # what the sheet had below the hem (its flat-cut cartoon feet) is gathered into the hem
         for v_, pl in zip(near, sloc):
+            if v_.co.z >= z1:
+                continue
             zc = max(v_.co.z, hem)
-            sel = np.abs(np.maximum(sh[:, 2], hem) - zc) < 0.012
+            sel = np.abs(np.maximum(sh[:, 2], hem) - zc) < 0.012 * u
             blo, bhi = sloc[sel].min(0), sloc[sel].max(0)
             bc_, bh_ = (blo + bhi) / 2, np.maximum((bhi - blo) / 2, 1e-3)
-            bl = 1 - (zc - hem) / (z1 - hem)
-            bl = bl * bl * (3 - 2 * bl)
-            q = pl + bl * (tc_ + (pl - bc_) / bh_ * th_ - pl)
+            f = (zc - hem) / (z1 - hem)
+            tc = hc_ + f * ((slo + shi) / 2 - hc_)
+            th = hh_ + f * ((shi - slo) / 2 - hh_)
+            q = tc + (pl - bc_) / bh_ * th
             w_ = c + along * q[0] + across * q[1]
             v_.co.x, v_.co.y, v_.co.z = w_[0], w_[1], zc
+        th_ = hh_
         keep = z < cut
         new = [bm.verts.new((x_, y_, z_)) if kp else None for (x_, y_), z_, kp in zip(xy, z, keep)]
         remap = {old: j for j, old in enumerate(np.nonzero(m)[0])}
