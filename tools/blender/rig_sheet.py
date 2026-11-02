@@ -1,7 +1,7 @@
 """Rig a sheet-built character (hy_build.sh's merged.blend) onto the game's party skeleton and animations.
 
 blender --background --python rig_sheet.py -- <merged.blend> <party.glb> <out.glb> [--tris 40000] [--preview DIR]
-                                                                  [--head-scale 0.9] [--add-feet]
+                                                                  [--head-scale 0.9] [--chin 0.85] [--add-feet]
 
 The party model (public/models/party/<name>.glb) supplies the 65-bone rig in its T-pose rest, its seven clips and
 its hand-held weapon. Its body meshes are only used as a weight source and are dropped:
@@ -35,6 +35,7 @@ def opt(name, default):
 TRIS = int(opt("--tris", 40000))
 PREVIEW = opt("--preview", None)
 HEAD_SCALE = float(opt("--head-scale", 1.0))
+CHIN = float(opt("--chin", 1.0))
 ADD_FEET = "--add-feet" in argv
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -111,7 +112,7 @@ print(f"sheet mesh: x{s:.3f} to {old_h:.3f} m, {sum(len(p.vertices) - 2 for p in
 # A sheet that hides the feet (Owyn's boots stand in ground mist) gives boots cut off flat at the ground, which look
 # set in concrete. --add-feet does what the MetaHuman builds do: MakeHuman's shoes03 (CC0, the MPFB-fitted copy in
 # assets/shoes03, with the foot box it was fitted to) is mapped from that foot box onto the party model's own feet,
-# turned with them, sized so the boot leg comes straight down onto it (tapering a little, never pinched). The shoe
+# turned with them, a man's size, and the sheet's baggy lower leg is slimmed into a fitted boot over it. The shoe
 # is coloured from the boot's own leather; its weights come from the party model's feet below like everything else.
 if ADD_FEET:
     import json
@@ -155,8 +156,7 @@ if ADD_FEET:
     bm.from_mesh(me)
     orig = list(bm.verts)
     for side, key, sx in (("l", "left", 1), ("r", "right", -1)):
-        # the foot frame from the rig's bones (heel to toe along, outward across); the party model's own feet are
-        # cartoon-big, so the shoe is sized from the sheet's boot leg instead, which comes straight down onto it
+        # the foot frame from the rig's bones (heel to toe along, outward across)
         fb = np.array(rig.data.bones[f"foot_{side}"].head_local[:2])
         bb = np.array(rig.data.bones[f"ball_{side}"].head_local[:2])
         along = (bb - fb) / np.linalg.norm(bb - fb)  # heel to toe
@@ -164,53 +164,53 @@ if ADD_FEET:
         if np.sign(across[0]) != sx:
             across = -across  # toward the outside of the foot
         c = fb
-        z1 = ground + 0.18 * u
-        near = [v_ for v_ in orig if v_.co.z < z1 + 0.02 * u and v_.co.x * sx > 0
-                and np.hypot(*(np.array(v_.co[:2]) - fb)) < 0.2 * u]
-        sh = np.array([v_.co[:] for v_ in near])
-        sloc = np.c_[(sh[:, :2] - c) @ along, (sh[:, :2] - c) @ across]
-        top = np.abs(sh[:, 2] - z1) < 0.012 * u
-        slo, shi = sloc[top].min(0), sloc[top].max(0)  # the boot leg where the sheet still shapes it
-        # its hem 5 cm up, a little narrower than the leg above (a boot leg tapers to the ankle), never pinched
-        hc_, hh_ = (slo + shi) / 2, (shi - slo) / 2 * np.array([0.95, 0.88])
-        a_ = boxes[key]
         # the MPFB shoe in its foot's box (straight ahead: along = -y, across = outward x), normalised
+        a_ = boxes[key]
         m = sv[:, 0] > 0 if key == "left" else sv[:, 0] < 0
         v = sv[m]
         t_al = (a_["max"][1] - v[:, 1]) / (a_["max"][1] - a_["min"][1])
         ox = (v[:, 0] - a_["min"][0]) / (a_["max"][0] - a_["min"][0])
         t_ac = ox if key == "left" else 1 - ox
         t_z = (v[:, 2] - a_["min"][2]) / (a_["max"][2] - a_["min"][2])
-        # scale it so its collar (heel to instep, 5-6.5 cm up) sits just inside the hem: the leg rests on the shoe
-        # the way the MetaHuman's trouser leg does, and the shoe is never smaller than a 29 cm boot for a 1.8 m man
-        # nor wider than 13 cm (a wider leg tapers in to it)
-        H = a_["max"][2] - a_["min"][2]
-        zz = t_z * H
-        band = (zz > 0.05) & (zz < 0.065)
-        clo = np.array([t_al[band].min(), t_ac[band].min()])
-        chi = np.array([t_al[band].max(), t_ac[band].max()])
-        L = max(0.29 * u, 2 * hh_[0] * 0.92 / (chi[0] - clo[0]))
-        W = min(0.13 * u, max(L * (a_["max"][0] - a_["min"][0]) / (a_["max"][1] - a_["min"][1]),
-                              2 * hh_[1] * 0.92 / (chi[1] - clo[1])))
-        hh_ = np.array([L, W]) * (chi - clo) / 2 / 0.92  # the hem 8% outside the collar, so its edge never shows
+        # a man's shoe on the skeleton's foot: 27.5 cm for 1.8 m, heel 5 cm behind the ankle, the MPFB proportions
+        L = 0.275 * u
         k = L / (a_["max"][1] - a_["min"][1])
-        q_al = hc_[0] + (t_al - (clo[0] + chi[0]) / 2) * L  # collar centred under the hem
-        q_ac = hc_[1] + (t_ac - (clo[1] + chi[1]) / 2) * W
-        xy = c + np.outer(q_al, along) + np.outer(q_ac, across)
-        z = ground + zz * k
+        W = (a_["max"][0] - a_["min"][0]) * k
+        xy = c + np.outer(-0.05 * u + t_al * L, along) + np.outer((t_ac - 0.5) * W, across)
+        z = ground + t_z * (a_["max"][2] - a_["min"][2]) * k
         hem, cut = ground + 0.05 * k, ground + 0.058 * k
-        # the boot leg: each height's section goes straight from the sheet's shape at z1 to the hem, linearly, and
-        # what the sheet had below the hem (its flat-cut cartoon feet) is gathered into the hem
+        loc = np.c_[(xy - c) @ along, (xy - c) @ across]
+        band = (z > hem - 0.005) & (z < cut + 0.008)
+        clo, chi = loc[band].min(0), loc[band].max(0)
+        hc_, hh_ = (clo + chi) / 2, (chi - clo) / 2 / 0.92  # the hem 8% outside the shoe's collar
+        # the leg: the sheet draws baggy trousers over a wide, straight boot (16 cm across), far wider than the boots
+        # on the sheet. From the knee down it is slimmed into a fitted boot: 13.5 x 15 cm at the boot top (28 cm up),
+        # narrowing to the hem round the shoe's collar, and centred down onto the foot. Each height's section is
+        # measured (3-97%, so torn rags do not count) and mapped onto that target, so the texture stays put.
+        z_top, z_boot = ground + 0.46 * u, ground + 0.28 * u
+        boot_h = np.array([0.075, 0.0675]) * u
+        near = [v_ for v_ in orig if v_.co.z < z_top and v_.co.x * sx > 0
+                and np.hypot(*(np.array(v_.co[:2]) - fb)) < 0.2 * u]
+        sh = np.array([v_.co[:] for v_ in near])
+        sloc = np.c_[(sh[:, :2] - c) @ along, (sh[:, :2] - c) @ across]
+        top = np.abs(sh[:, 2] - z_boot) < 0.012 * u
+        boot_c = np.array([hc_[0], 0.5 * (np.percentile(sloc[top, 1], 3) + np.percentile(sloc[top, 1], 97))])
+        slabs = {}
         for v_, pl in zip(near, sloc):
-            if v_.co.z >= z1:
-                continue
             zc = max(v_.co.z, hem)
-            sel = np.abs(np.maximum(sh[:, 2], hem) - zc) < 0.012 * u
-            blo, bhi = sloc[sel].min(0), sloc[sel].max(0)
-            bc_, bh_ = (blo + bhi) / 2, np.maximum((bhi - blo) / 2, 1e-3)
-            f = (zc - hem) / (z1 - hem)
-            tc = hc_ + f * ((slo + shi) / 2 - hc_)
-            th = hh_ + f * ((shi - slo) / 2 - hh_)
+            key_ = round((zc - ground) / (0.006 * u))
+            if key_ not in slabs:
+                sel = np.abs(np.maximum(sh[:, 2], hem) - zc) < 0.012 * u
+                blo, bhi = np.percentile(sloc[sel], 3, 0), np.percentile(sloc[sel], 97, 0)
+                slabs[key_] = ((blo + bhi) / 2, np.maximum((bhi - blo) / 2, 1e-3))
+            bc_, bh_ = slabs[key_]
+            if zc <= z_boot:
+                f = (zc - hem) / (z_boot - hem)
+                tc, th = hc_ + f * (boot_c - hc_), hh_ + f * (boot_h - hh_)
+            else:
+                f = (zc - z_boot) / (z_top - z_boot)
+                f = f * f * (3 - 2 * f)
+                tc, th = boot_c + f * (bc_ - boot_c), np.minimum(boot_h + f * (bh_ - boot_h), np.maximum(bh_, boot_h))
             q = tc + (pl - bc_) / bh_ * th
             w_ = c + along * q[0] + across * q[1]
             v_.co.x, v_.co.y, v_.co.z = w_[0], w_[1], zc
@@ -323,8 +323,38 @@ hw[:, names.index("Head")] = t_head[up]
 hw[:, names.index("neck_01")] = (1 - t_head[up]) * t_neck[up]
 hw[:, names.index("spine_03")] = (1 - t_head[up]) * (1 - t_neck[up])
 bw[up] = hw
+# the jaw: the measured chin_z can sit a couple of centimetres above the chin's underside, which then half follows
+# the neck (and shrinks less with --head-scale): a long, jutting crescent of a chin. Everything in front of the throat
+# down to the bottom of the chin goes with the head, fading over 2 cm back to the throat.
+face = (bco[:, 2] > low) & (np.hypot(rel[:, 0], rel[:, 1]) < 0.22 * u) & (rel[:, 1] < 0.11 * u)
+near_c = face & (np.abs(rel[:, 0]) < 0.03 * u)
+lvl = near_c & (np.abs(rel[:, 2] - (c - 0.035 * u)) < 0.008 * u)
+throat_y = bco[lvl, 1].min() if lvl.any() else hb.y - 0.06 * u  # front of the neck (the front is -y)
+fwd = np.clip((throat_y - bco[:, 1]) / (0.02 * u), 0, 1)
+jaw = face & (fwd > 0) & (rel[:, 2] > c - 0.1 * u) & (rel[:, 2] < c + 0.06 * u)
+chin_bot = hb.z + c  # walk down the profile from the measured chin until it is back at the throat (the collar
+for dz in np.arange(c, c - 0.08 * u, -0.004 * u):  # stands out in front again lower down)
+    lv = near_c & (np.abs(rel[:, 2] - dz) < 0.003 * u)
+    if lv.any() and bco[lv, 1].min() > throat_y - 0.006 * u:
+        break
+    chin_bot = hb.z + dz
+jaw &= bco[:, 2] > chin_bot - 0.01 * u
+hwj = np.maximum(bw[jaw, names.index("Head")], fwd[jaw])
+bw[jaw] *= (1 - hwj)[:, None] / np.maximum(1 - bw[jaw, names.index("Head")], 1e-6)[:, None]
+bw[jaw, names.index("Head")] = hwj
+bw /= np.maximum(bw.sum(1, keepdims=True), 1e-8)
 print(f"{up.sum()} head and neck vertices weighted by position; chin {c:+.3f} m from the head bone, "
-      f"{(t_head[up] == 1).sum()} on the head alone")
+      f"{(t_head[up] == 1).sum()} on the head alone; jaw {jaw.sum()} vertices down to "
+      f"{chin_bot - hb.z:+.3f} m, throat at y {throat_y:.3f}")
+# --chin 0.85 rounds off a long, jutting chin: from the mouth down (5.5 cm above the chin's underside) the chin is
+# drawn up toward the mouth and back toward the throat by 15%, fading out at the mouth and the throat
+if CHIN != 1:
+    mouth_z = chin_bot + 0.055 * u
+    below = np.clip((mouth_z - bco[:, 2]) / (0.03 * u), 0, 1)
+    m_ = jaw & (bco[:, 2] < mouth_z)
+    bco[m_, 2] += (1 - CHIN) * (mouth_z - bco[m_, 2]) * fwd[m_]
+    bco[m_, 1] += (1 - CHIN) * 0.6 * (throat_y - bco[m_, 1]) * fwd[m_] * below[m_]
+    print(f"chin rounded by {CHIN:.2f}: {m_.sum()} vertices")
 # the sheets draw big, stylised heads: shrink the head about the top of the neck, fading out down the neck with
 # the head bone's weight so there is no seam
 if HEAD_SCALE != 1:
