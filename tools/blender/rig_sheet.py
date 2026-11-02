@@ -12,6 +12,7 @@ its hand-held weapon. Its body meshes are only used as a weight source and are d
 4. each sheet vertex is moved back through the inverse of its blended bone transform, so the mesh sits in the rig's
    own rest pose and the rig, its rest pose and its clips are exported unchanged.
 Vertices whose nearest bone is a leg but which hang 4-12 cm clear of it (cloak skirts) blend over to the pelvis.
+--add-feet puts MakeHuman shoes (assets/shoes03) under boots that the sheet cut off at the ground.
 """
 import math
 import os
@@ -108,96 +109,113 @@ print(f"sheet mesh: x{s:.3f} to {old_h:.3f} m, {sum(len(p.vertices) - 2 for p in
 
 # ---------------------------------------------------------------- feet the sheet never showed
 # A sheet that hides the feet (Owyn's boots stand in ground mist) gives boots cut off flat at the ground, which look
-# sunk into it. --add-feet puts a plain shoe under each boot: a half-ellipsoid with a flat sole from the back of the
-# boot stump to just past the rig's ball bone, lower at the toe. Each new vertex takes the texture coordinate of the
-# nearest point of the boot (so the shoe is painted in the boot's own leather), and the weights are copied from the
-# party model's feet below like everything else.
+# set in concrete. --add-feet does what the MetaHuman builds do: MakeHuman's shoes03 (CC0, the MPFB-fitted copy in
+# assets/shoes03, with the foot box it was fitted to) is mapped from that foot box onto the party model's own feet,
+# turned with them, and the boot shaft is narrowed down into the shoe's collar like a boot leg over a last. The shoe
+# is coloured from the boot's own leather; its weights come from the party model's feet below like everything else.
 if ADD_FEET:
-    from mathutils.interpolate import poly_3d_calc
+    import json
     me = body.data
-    sbvh = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
-    uvl = me.uv_layers.active.data
     ground = V0[:, 2].min()
     u = old_h / 1.8
+    asset = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "shoes03")
+    boxes = json.load(open(os.path.join(asset, "shoes.json")))["feet"]
+    sv, sf = [], []
+    for line in open(os.path.join(asset, "shoes.obj")):
+        if line.startswith("v "):
+            sv.append(tuple(map(float, line.split()[1:4])))
+        elif line.startswith("f "):
+            sf.append([int(i) - 1 for i in line.split()[1:]])
+    sv = np.array(sv)
     allco = np.array([v.co[:] for v in me.vertices])
+
+    # the boot's leather colour: the texture under the bottom of the boot shafts (sRGB pixels -> linear)
+    feet_idx = set(np.nonzero(allco[:, 2] < ground + 0.12 * u)[0].tolist())
+    uvl = me.uv_layers.active.data
+    samples = {}
+    for p in me.polygons:
+        if all(i in feet_idx for i in p.vertices):
+            samples.setdefault(p.material_index, []).extend(uvl[li].uv[:] for li in p.loop_indices)
+    mi, uvs = max(samples.items(), key=lambda kv: len(kv[1]))
+    img = next(n.image for n in me.materials[mi].node_tree.nodes if n.type == "TEX_IMAGE" and n.image)
+    iw, ih = img.size
+    px = np.empty(iw * ih * 4, np.float32)
+    img.pixels.foreach_get(px)
+    px = px.reshape(ih, iw, 4)
+    uvs = np.array(uvs) % 1.0
+    col = np.mean(px[(uvs[:, 1] * (ih - 1)).astype(int), (uvs[:, 0] * (iw - 1)).astype(int), :3], axis=0)
+    col = col ** 2.2 * 0.9  # a shade darker: the shoe takes the scuffs and the dirt
+    sm = bpy.data.materials.new("shoes")
+    sm.use_nodes = True
+    sm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (*col, 1)
+    me.materials.append(sm)
+    shoe_mat = len(me.materials) - 1
+
     bm = bmesh.new()
     bm.from_mesh(me)
-    uv = bm.loops.layers.uv.active
     orig = list(bm.verts)
-    sm = bpy.data.materials.new("sole")
-    sm.use_nodes = True
-    sm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.03, 0.02, 0.014, 1)
-    sm.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.8
-    me.materials.append(sm)
-    sole_mat = len(me.materials) - 1
-    for side in ("l", "r"):
-        f = np.array(rig.data.bones[f"foot_{side}"].head_local[:])
-        b = np.array(rig.data.bones[f"ball_{side}"].head_local[:])
-        d = (b - f)[:2] / np.linalg.norm((b - f)[:2])
-        n = np.array([-d[1], d[0]])
-        near = (allco[:, 2] < ground + 0.06 * u) & (np.hypot(*(allco[:, :2] - f[:2]).T) < 0.13 * u)
-        stump = allco[near, :2]
-        along, across = (stump - f[:2]) @ d, (stump - f[:2]) @ n
-        w = (np.percentile(across, 97) - np.percentile(across, 3)) / 2
-        c = stump.mean(0)
-        heel = f[:2] + d * np.percentile(along, 5) + n * np.median(across)
-        toe = b[:2] + d * 0.07 * u + n * np.median(across)
-        # an ankle: the boot shaft narrows towards the ground so it reads as a leg going into a shoe, not a post
-        for v in orig:
-            z = v.co.z - ground
-            if z < 0.2 * u and np.hypot(v.co.x - c[0], v.co.y - c[1]) < 0.16 * u:
-                k = 1 - 0.22 * (1 - z / (0.2 * u)) ** 2
-                v.co.x, v.co.y = c[0] + (v.co.x - c[0]) * k, c[1] + (v.co.y - c[1]) * k
-        heel = heel - d * 0.02 * u
-        L = np.linalg.norm(toe - heel)
-        mid, dd = (heel + toe) / 2, (toe - heel) / L
-        nn = np.array([-dd[1], dd[0]])
-
-        def sq(a, e):  # sphere -> superellipsoid: blunter heel and toe, fuller sides
-            return math.copysign(abs(a) ** e, a)
-
-        sole_h = 0.022 * u
-        # the sole: a flat dark slab a little bigger than the upper
-        sole = bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=8, radius=1.0)
-        for v in sole["verts"]:
-            x, y, z = v.co
-            t = (x + 1) / 2
-            xy = mid + dd * sq(x, 0.5) * (L / 2 + 0.004 * u) + nn * sq(y, 0.5) * (w * 1.04) * (1 - 0.12 * t * t)
-            v.co = Vector((xy[0], xy[1], ground + (sq(z, 0.3) + 1) / 2 * sole_h))
-        for face in {fc for v in sole["verts"] for fc in v.link_faces}:
-            face.smooth = True
-            face.material_index = sole_mat
-            for loop in face.loops:
-                loop[uv].uv = (0.0, 0.0)
-        # the upper: high round heel collar (inside the shaft), instep sloping down to a low blunt toe
-        geom = bmesh.ops.create_uvsphere(bm, u_segments=28, v_segments=14, radius=1.0)
-        for v in geom["verts"]:
-            x, y, z = v.co
-            t = (x + 1) / 2  # heel 0 .. toe 1
-            ss = min(1.0, max(0.0, (t - 0.3) / 0.45))
-            h = (0.05 + 0.075 * (1 - ss * ss * (3 - 2 * ss))) * u
-            xy = mid + dd * sq(x, 0.6) * L / 2 + nn * sq(y, 0.6) * w * (1 - 0.15 * t * t)
-            v.co = Vector((xy[0], xy[1], ground + sole_h * 0.6 + max(z, 0) ** 0.8 * h))
-        for face in {fc for v in geom["verts"] for fc in v.link_faces}:
-            face.smooth = True
-            for loop in face.loops:
-                # sample the boot's outer wall 6 cm up, on the side this vertex lies (the toe takes the front of
-                # the boot), not its cut-off bottom, whose painted cap crosses texture seams
-                out = np.array(loop.vert.co[:2]) - c
-                out = out / np.linalg.norm(out) if np.linalg.norm(out) > 1e-6 else d
-                q = c + out * 3 * w
-                loc, _, fi, _ = sbvh.find_nearest(Vector((q[0], q[1], ground + 0.06 * u)))
-                poly = me.polygons[fi]
-                face.material_index = poly.material_index
-                wts = poly_3d_calc([me.vertices[i].co for i in poly.vertices], loc)
-                loop[uv].uv = sum((uvl[li].uv * wi for li, wi in zip(poly.loop_indices, wts)), Vector((0, 0)))
-            # a face whose corners landed on different texture islands would smear the whole atlas between them:
-            # give it one corner's colour
-            uvs = [lp[uv].uv.copy() for lp in face.loops]
-            if max((a_ - b_).length for a_ in uvs for b_ in uvs) > 0.03:
-                for lp in face.loops:
-                    lp[uv].uv = uvs[0]
-        print(f"shoe {side}: {L:.3f} m long, {2 * w:.3f} m wide")
+    for side, key, sx in (("l", "left", 1), ("r", "right", -1)):
+        # the foot, from the rig's bones (the party model's own feet are cartoon-big): heel 5 cm behind the ankle,
+        # toes 7 cm past the ball, about 26 cm for a 1.8 m man; width and height keep the MPFB shoe's proportions
+        fb = np.array(rig.data.bones[f"foot_{side}"].head_local[:2])
+        bb = np.array(rig.data.bones[f"ball_{side}"].head_local[:2])
+        along = (bb - fb) / np.linalg.norm(bb - fb)  # heel to toe
+        across = np.array([-along[1], along[0]])
+        if np.sign(across[0]) != sx:
+            across = -across  # toward the outside of the foot
+        c = fb
+        a_ = boxes[key]
+        L = np.linalg.norm(bb - fb) + 0.12 * u
+        k = L / (a_["max"][1] - a_["min"][1])
+        W = (a_["max"][0] - a_["min"][0]) * k
+        lo = np.array([-0.05 * u, -W / 2, ground])
+        hi = np.array([L - 0.05 * u, W / 2, ground + (a_["max"][2] - a_["min"][2]) * k])
+        # the MPFB shoe in its foot's box (straight ahead: along = -y, across = outward x) onto this foot's box
+        m = sv[:, 0] > 0 if key == "left" else sv[:, 0] < 0
+        v = sv[m]
+        t_al = (a_["max"][1] - v[:, 1]) / (a_["max"][1] - a_["min"][1])
+        ox = (v[:, 0] - a_["min"][0]) / (a_["max"][0] - a_["min"][0])
+        t_ac = ox if key == "left" else 1 - ox
+        t_z = (v[:, 2] - a_["min"][2]) / (a_["max"][2] - a_["min"][2])
+        xy = c + np.outer(lo[0] + t_al * (hi[0] - lo[0]), along) + np.outer(lo[1] + t_ac * (hi[1] - lo[1]), across)
+        z = lo[2] + t_z * (hi[2] - lo[2])
+        # the boot leg goes over the shoe: its hem stops 5 cm up (as in the MetaHuman build) wrapped 4% outside the
+        # shoe's own cross-section there (heel to instep), and it flares back to the sheet's loose boot by 15 cm; the
+        # shoe is cut off just above the hem, so only its sole and toe box show below the boot
+        loc = np.c_[(xy - c) @ along, (xy - c) @ across]
+        hem, cut = ground + 0.05 * k, ground + 0.065 * k
+        band = (z > hem - 0.005) & (z < cut + 0.005)
+        lo_, hi_ = loc[band].min(0), loc[band].max(0)
+        tc_, th_ = (lo_ + hi_) / 2, (hi_ - lo_) / 2 * 1.04
+        z1 = ground + 0.15 * u
+        near = [v_ for v_ in orig if v_.co.z < z1 and v_.co.x * sx > 0
+                and np.hypot(*(np.array(v_.co[:2]) - fb)) < 0.16 * u]
+        sh = np.array([v_.co[:] for v_ in near])
+        sloc = np.c_[(sh[:, :2] - c) @ along, (sh[:, :2] - c) @ across]
+        for v_, pl in zip(near, sloc):
+            zc = max(v_.co.z, hem)
+            sel = np.abs(np.maximum(sh[:, 2], hem) - zc) < 0.012
+            blo, bhi = sloc[sel].min(0), sloc[sel].max(0)
+            bc_, bh_ = (blo + bhi) / 2, np.maximum((bhi - blo) / 2, 1e-3)
+            bl = 1 - (zc - hem) / (z1 - hem)
+            bl = bl * bl * (3 - 2 * bl)
+            q = pl + bl * (tc_ + (pl - bc_) / bh_ * th_ - pl)
+            w_ = c + along * q[0] + across * q[1]
+            v_.co.x, v_.co.y, v_.co.z = w_[0], w_[1], zc
+        keep = z < cut
+        new = [bm.verts.new((x_, y_, z_)) if kp else None for (x_, y_), z_, kp in zip(xy, z, keep)]
+        remap = {old: j for j, old in enumerate(np.nonzero(m)[0])}
+        for fc in sf:
+            if all(i in remap and new[remap[i]] is not None for i in fc):
+                try:
+                    f_ = bm.faces.new([new[remap[i]] for i in fc])
+                except ValueError:
+                    continue
+                f_.material_index = shoe_mat
+                f_.smooth = True
+        bm.verts.ensure_lookup_table()
+        print(f"shoe {side}: {L:.3f} m long, {W:.3f} m wide, cut at {cut - ground:.3f} m; boot hem "
+              f"{2 * th_[0]:.3f} x {2 * th_[1]:.3f} m at {hem - ground:.3f} m")
     bm.to_mesh(me)
     bm.free()
     me.update()
@@ -333,7 +351,7 @@ for m in body.data.materials:
         if l.to_socket == pb_.inputs["Emission Color"]:
             nt.links.remove(l)
     pb_.inputs["Emission Strength"].default_value = 0.0
-    pb_.inputs["Roughness"].default_value = 1.0 if m.name.startswith("sole") else 0.8
+    pb_.inputs["Roughness"].default_value = 0.8
     pb_.inputs["Metallic"].default_value = 0.0
     for n in [n for n in nt.nodes if n.type in ("VERTEX_COLOR", "MIX") and not n.outputs[0].links]:
         nt.nodes.remove(n)

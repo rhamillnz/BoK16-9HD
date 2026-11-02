@@ -10,6 +10,7 @@
 | [Modular Character Outfits - Fantasy](https://quaternius.itch.io/) | Quaternius | CC0 1.0 | Clothing on the corpses in `public/models/props/` |
 | [Universal Animation Library](https://quaternius.itch.io/) | Quaternius | CC0 1.0 | Death pose baked into the corpses in `public/models/props/`; idle pose of the NPC figures in `public/models/npc/` |
 | [Universal Animation Library 2](https://quaternius.itch.io/) | Quaternius | CC0 1.0 | Animations of the rigged models |
+| [MakeHuman system assets](https://static.makehumancommunity.org/) (shoes03) | MakeHuman team | CC0 1.0 | Owyn's shoes under his sheet-built boots (`tools/blender/assets/shoes03/`, fitted by MPFB) |
 
 The rigged, animated party, creature and named-character models (`public/models/party/`, `creatures/`, `named/`)
 are built by `tools/blender/build_party.py` from the base characters, the outfits and both animation libraries,
