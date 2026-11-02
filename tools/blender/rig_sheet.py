@@ -123,6 +123,13 @@ if ADD_FEET:
     bm = bmesh.new()
     bm.from_mesh(me)
     uv = bm.loops.layers.uv.active
+    orig = list(bm.verts)
+    sm = bpy.data.materials.new("sole")
+    sm.use_nodes = True
+    sm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.03, 0.02, 0.014, 1)
+    sm.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.8
+    me.materials.append(sm)
+    sole_mat = len(me.materials) - 1
     for side in ("l", "r"):
         f = np.array(rig.data.bones[f"foot_{side}"].head_local[:])
         b = np.array(rig.data.bones[f"ball_{side}"].head_local[:])
@@ -135,16 +142,42 @@ if ADD_FEET:
         c = stump.mean(0)
         heel = f[:2] + d * np.percentile(along, 5) + n * np.median(across)
         toe = b[:2] + d * 0.07 * u + n * np.median(across)
+        # an ankle: the boot shaft narrows towards the ground so it reads as a leg going into a shoe, not a post
+        for v in orig:
+            z = v.co.z - ground
+            if z < 0.2 * u and np.hypot(v.co.x - c[0], v.co.y - c[1]) < 0.16 * u:
+                k = 1 - 0.22 * (1 - z / (0.2 * u)) ** 2
+                v.co.x, v.co.y = c[0] + (v.co.x - c[0]) * k, c[1] + (v.co.y - c[1]) * k
+        heel = heel - d * 0.02 * u
         L = np.linalg.norm(toe - heel)
         mid, dd = (heel + toe) / 2, (toe - heel) / L
         nn = np.array([-dd[1], dd[0]])
-        geom = bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=12, radius=1.0)
+
+        def sq(a, e):  # sphere -> superellipsoid: blunter heel and toe, fuller sides
+            return math.copysign(abs(a) ** e, a)
+
+        sole_h = 0.022 * u
+        # the sole: a flat dark slab a little bigger than the upper
+        sole = bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=8, radius=1.0)
+        for v in sole["verts"]:
+            x, y, z = v.co
+            t = (x + 1) / 2
+            xy = mid + dd * sq(x, 0.5) * (L / 2 + 0.004 * u) + nn * sq(y, 0.5) * (w * 1.04) * (1 - 0.12 * t * t)
+            v.co = Vector((xy[0], xy[1], ground + (sq(z, 0.3) + 1) / 2 * sole_h))
+        for face in {fc for v in sole["verts"] for fc in v.link_faces}:
+            face.smooth = True
+            face.material_index = sole_mat
+            for loop in face.loops:
+                loop[uv].uv = (0.0, 0.0)
+        # the upper: high round heel collar (inside the shaft), instep sloping down to a low blunt toe
+        geom = bmesh.ops.create_uvsphere(bm, u_segments=28, v_segments=14, radius=1.0)
         for v in geom["verts"]:
             x, y, z = v.co
             t = (x + 1) / 2  # heel 0 .. toe 1
-            h = (0.085 - 0.035 * t) * u
-            xy = mid + dd * x * L / 2 + nn * y * w * (1 - 0.15 * t * t)
-            v.co = Vector((xy[0], xy[1], ground + max(z, 0) * h))
+            ss = min(1.0, max(0.0, (t - 0.3) / 0.45))
+            h = (0.05 + 0.075 * (1 - ss * ss * (3 - 2 * ss))) * u
+            xy = mid + dd * sq(x, 0.6) * L / 2 + nn * sq(y, 0.6) * w * (1 - 0.15 * t * t)
+            v.co = Vector((xy[0], xy[1], ground + sole_h * 0.6 + max(z, 0) ** 0.8 * h))
         for face in {fc for v in geom["verts"] for fc in v.link_faces}:
             face.smooth = True
             for loop in face.loops:
@@ -300,7 +333,7 @@ for m in body.data.materials:
         if l.to_socket == pb_.inputs["Emission Color"]:
             nt.links.remove(l)
     pb_.inputs["Emission Strength"].default_value = 0.0
-    pb_.inputs["Roughness"].default_value = 0.8
+    pb_.inputs["Roughness"].default_value = 1.0 if m.name.startswith("sole") else 0.8
     pb_.inputs["Metallic"].default_value = 0.0
     for n in [n for n in nt.nodes if n.type in ("VERTEX_COLOR", "MIX") and not n.outputs[0].links]:
         nt.nodes.remove(n)
