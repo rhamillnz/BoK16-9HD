@@ -33,7 +33,7 @@ if clip == "apose":
     angles = {"l": float(argv[3]), "r": float(argv[4] if len(argv) > 4 else argv[3])}
     for side, deg in angles.items():
         sx = 1 if side == "l" else -1
-        R = Matrix.Rotation(-sx * math.radians(deg), 4, "Y")  # as rig_sheet.py poses the arms
+        R = Matrix.Rotation(sx * math.radians(deg), 4, "Y")  # lowers the arms, as rig_sheet.py now does
         pb = rig.pose.bones[f"upperarm_{side}"]
         rest = pb.bone.matrix_local
         pb.matrix_basis = rest.inverted() @ Matrix.Translation(rest.to_translation()) @ R             @ Matrix.Translation(-rest.to_translation()) @ rest

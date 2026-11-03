@@ -262,7 +262,7 @@ def arm_angle(side):
 for side in ("l", "r"):
     a = arm_angle(side)
     sx = 1 if side == "l" else -1
-    R = Matrix.Rotation(-sx * a, 4, "Y")  # arm points down: rotate about the forward axis
+    R = Matrix.Rotation(sx * a, 4, "Y")  # arm points down: rotate about the forward axis (this was -sx, which raised them)
     pb = rig.pose.bones[f"upperarm_{side}"]
     rest = pb.bone.matrix_local
     pb.matrix_basis = rest.inverted() @ Matrix.Translation(rest.to_translation()) @ R \
