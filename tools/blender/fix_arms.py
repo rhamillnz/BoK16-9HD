@@ -14,8 +14,12 @@ torso: the hands never reach the hand bones (or the weapon on them) and the skel
 
 --sheet-angles undoes the flipped arm turn of rig_sheet.py builds made before that was fixed (all three party models);
 leave it out for a model rigged since. --grow, --reach, --hand-reach and --behind tune what counts as arm (see below);
-the party models were built with: Owyn --sheet-angles 69,66; Locklear --sheet-angles 54,54 --reach 0.12
---hand-reach 0.17 --behind 0.055 (his cloak hangs right behind his arms); Gorath --sheet-angles 57,54.
+--wrist, --hand and --split fit the bone lengths to the sheet (see 1c), which also centres the arm chains in the limbs,
+seats the weapon in the fist and cuts a hand free of the thigh it rests on. The party models were built with:
+Owyn --sheet-angles 69,66 --wrist 0.40,0.40 --hand 0.15 --split (then fix_knees.py);
+Locklear --sheet-angles 54,54 --reach 0.12 --hand-reach 0.17 --behind 0.055 --wrist 0.29,0.29 --hand 0.15 --split
+(his cloak hangs right behind his arms; then fix_cloak.py); Gorath --sheet-angles 57,54 --wrist 0.17,0.17 --hand 0.15
+(on cut_patch.py's output; then fix_cloak.py). The wrists were read off renders of the sheet's arms with 5 cm marks.
 The body is also made double-sided: single-sheet cloth and inward-facing faces showed as holes.
 """
 import math
@@ -140,6 +144,87 @@ for side in "lr":
     lo.matrix = Matrix.Translation(Vector(el)) @ R @ Matrix.Translation(-Vector(el)) @ lo.matrix
     bpy.context.view_layer.update()
     print(f"arm {side}: upper arm {a1} deg down, {b1:+d} back; forearm {a2} down, {b2:+d} back")
+
+# 1c. the bones made the sheet's lengths. The rig's arms are the old body's: on a sheet whose forearm is longer the
+# hand bone (and the weapon on it) stops short of the hand; on a shorter one it pokes out past the knuckles; and the
+# rig's fingers, 24 cm long, splay well beyond a closed sheet hand. --wrist L,R is where the sheet's wrist is, in
+# metres from the fitted elbow along the forearm; --split shares shoulder-to-wrist out between upper arm and forearm
+# in the rig's proportions (for a straight arm, where the elbow cannot be seen); --hand is the sheet's wrist to
+# fingertip, and the hand and finger bones are scaled to it. Only lengths change, not directions or rolls, so the
+# clips (rotations) play as before; the weapon keeps its place on the hand.
+WRIST = opt("--wrist", None)
+HAND = opt("--hand", None)
+if WRIST or HAND:
+    plan = {}
+    for side, wv in zip("lr", WRIST.split(",") if WRIST else (None, None)):
+        up, lo, ha = (rig.pose.bones[f"{p_}_{side}"] for p_ in ("upperarm", "lowerarm", "hand"))
+        S, E, W_ = (np.array(b.head[:]) for b in (up, lo, ha))
+        du, df = (E - S) / np.linalg.norm(E - S), (W_ - E) / np.linalg.norm(W_ - E)
+        Wr = E + df * float(wv) if wv else W_
+        E2 = E
+        if "--split" in argv:
+            lu, lf = np.linalg.norm(E - S), np.linalg.norm(Wr - E)
+            s_ = (lu + lf) * up.length / (up.length + lo.length)
+            E2 = S + du * s_ if s_ <= lu else E + df * (s_ - lu)
+        hb = rig.data.bones[f"hand_{side}"]
+        hl = (rig.data.bones[f"middle_04_leaf_{side}"].tail_local - hb.head_local).length
+        plan[side] = (np.linalg.norm(E2 - S), np.linalg.norm(Wr - E2), float(HAND) / hl if HAND else 1.0,
+                      (E2 - S) / np.linalg.norm(E2 - S), (Wr - E2) / np.linalg.norm(Wr - E2))
+        print(f"arm {side}: upper arm {up.length:.3f} -> {plan[side][0]:.3f} m, forearm {lo.length:.3f} -> "
+              f"{plan[side][1]:.3f} m, hand and fingers x{plan[side][2]:.2f}")
+    reset_pose()
+    w_world = weapon.matrix_world.copy() if weapon else None
+    old_wrist = rig.matrix_world @ rig.data.bones[weapon.parent_bone if weapon else "hand_r"].head_local
+    bpy.ops.object.select_all(action="DESELECT")
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = rig.data.edit_bones
+    for side, (Lu, Lf, hs, _, _) in plan.items():
+        up, lo, ha = (eb[f"{p_}_{side}"] for p_ in ("upperarm", "lowerarm", "hand"))
+        below = lambda b: [b] + list(b.children_recursive)
+        d = (up.tail - up.head).normalized()
+        shift = up.head + d * Lu - lo.head
+        up.tail = up.head + d * Lu
+        for b in below(lo):
+            b.head, b.tail = b.head + shift, b.tail + shift
+        d = (lo.tail - lo.head).normalized()
+        shift = lo.head + d * Lf - ha.head
+        lo.tail = lo.head + d * Lf
+        for b in below(ha):
+            b.head, b.tail = b.head + shift, b.tail + shift
+        w = ha.head.copy()
+        for b in below(ha):
+            b.head, b.tail = w + (b.head - w) * hs, w + (b.tail - w) * hs
+    bpy.ops.object.mode_set(mode="OBJECT")
+    if weapon:
+        new_wrist = rig.matrix_world @ rig.data.bones[weapon.parent_bone].head_local
+        weapon.matrix_world = Matrix.Translation(new_wrist - old_wrist) @ w_world
+    bpy.context.view_layer.update()
+    # and posed again, along the same lines
+    for side, (_, _, _, du, df) in plan.items():
+        for nm, d in ((f"upperarm_{side}", du), (f"lowerarm_{side}", df)):
+            pb = rig.pose.bones[nm]
+            h = Vector(pb.head)
+            R = Vector((pb.tail - pb.head)).normalized().rotation_difference(Vector(d)).to_matrix().to_4x4()
+            pb.matrix = Matrix.Translation(h) @ R @ Matrix.Translation(-h) @ pb.matrix
+            bpy.context.view_layer.update()
+        # the sheet's hands are bent at the wrist: the hand bone is aimed at the middle of the hand, the surface
+        # past the wrist and within a hand's length of it
+        pb = rig.pose.bones[f"hand_{side}"]
+        w = np.array(pb.head[:])
+        along = (P - w) @ df
+        radial = np.linalg.norm(P - w - np.outer(along, df), axis=1)
+        L = float(HAND) if HAND else 0.15 * u
+        sel = (along > 0.02 * u) & (np.linalg.norm(P - w, axis=1) < L) & (radial < 0.6 * L)
+        dh = P[sel].mean(0) - w
+        dh /= np.linalg.norm(dh)
+        h = Vector(pb.head)
+        R = Vector((pb.tail - pb.head)).normalized().rotation_difference(Vector(dh)).to_matrix().to_4x4()
+        pb.matrix = Matrix.Translation(h) @ R @ Matrix.Translation(-h) @ pb.matrix
+        bpy.context.view_layer.update()
+        print(f"hand {side}: bent {math.degrees(math.acos(np.clip(dh @ df, -1, 1))):.0f} deg at the wrist "
+              f"({int(sel.sum())} vertices)")
 mats = np.array([np.array(rig.pose.bones[nm].matrix @ rig.data.bones[nm].matrix_local.inverted()) for nm in names])
 
 # 2. bone heat on a copy of the posed body, against a rig whose rest is this pose
@@ -250,6 +335,7 @@ for a_, b_ in ce:
         nbr[a_].append(b_)
         nbr[b_].append(a_)
 grown = np.zeros(n, bool)
+handzone = np.zeros(n, bool)
 fade = np.zeros(n)
 for s in "lr":
     segs = [(np.array(rig.pose.bones[f"{p_}_{s}"].head[:]), np.array(rig.pose.bones[f"{p_}_{s}"].tail[:]))
@@ -288,6 +374,9 @@ for s in "lr":
                 q.append(y)
     side = seen[canon] & ok
     fade = np.maximum(fade, keep * side)
+    # round the hand: past the wrist, nearer the hand than the forearm
+    wdir = segs[1][1] - segs[1][0]
+    handzone |= (d_hand < d_arm) & (d_hand < HAND_REACH * u) & ((P - segs[2][0]) @ wdir > 0)
     print(f"arm {s}: {int(side.sum())} vertices grown from {int(seed_c.sum())} seeds")
     grown |= side
 A = np.where(grown, A, 0) * fade
@@ -300,6 +389,13 @@ rest_part = np.where(rs > 1e-6, rest_part / np.maximum(rs, 1e-8), fallback)
 # the head and neck were weighted by position in rig_sheet.py; leave them alone
 headish = (W0[:, names.index("Head")] + W0[:, names.index("neck_01")]) > 0.5
 A[headish] = 0
+# a sheet hand rests on the thigh or a pouch and is joined to it; a vertex there half on the hand is pulled out into
+# a spike as the hand moves (crab claws). With --hand, round the hand each vertex is all hand or not at all, and the
+# faces that bridge the two are cut (below)
+tear = np.zeros(n, bool)
+if HAND:
+    tear = handzone & (A > 0) & (A < 1)
+    A[handzone] = (A[handzone] > 0.5).astype(A.dtype)
 W = np.zeros((n, B), np.float32)
 W[:, arm] = Wh[:, arm] * (A / np.maximum(Wh[:, arm].sum(1), 1e-8))[:, None]  # the arm share, spread as the heat has it
 W += (1 - A)[:, None] * rest_part
@@ -329,10 +425,74 @@ for b, nm in enumerate(names):
     for i in idx:
         vg.add([int(i)], float(W[i, b]), "REPLACE")
 
+if HAND:
+    import bmesh
+    on = A > 0.5
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    cut = [f for f in bm.faces if all(handzone[v.index] for v in f.verts)
+           and len({bool(on[v.index]) for v in f.verts}) > 1]
+    bmesh.ops.delete(bm, geom=cut, context="FACES_ONLY")
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
+    print(f"hands: {len(cut)} faces joining a hand to the thigh or a pouch cut ({int(tear.sum())} vertices were split)")
 bpy.data.objects.remove(proxy, do_unlink=True)
 bpy.data.objects.remove(rig2, do_unlink=True)
 for pb in rig.pose.bones:
     pb.matrix_basis = Matrix.Identity(4)
+bpy.context.view_layer.update()
+# the arm chains centred in the limbs: where the sheet's shoulders sit lower or further back than the old body's,
+# the arms hang off their bones and swing wide of them. In the rest pose (arms along x) each 2 cm slice of the upper
+# arm and forearm gives the middle of its outline in y and z; the chain, from the upper arm down, is moved by the
+# median of those (moved, not turned, so the clips play the same) and the weapon with it
+if WRIST or HAND:
+    rw = (np.array(body.matrix_world) @ np.c_[rest, np.ones(n)].T).T[:, :3]
+    shifts = {}
+    for s in "lr":
+        idx, _ = chain(s)
+        on = W[:, idx[1]] + W[:, idx[2]] > 0.8
+        sh_x = (rig.matrix_world @ rig.data.bones[f"upperarm_{s}"].head_local).x
+        wr_x = (rig.matrix_world @ rig.data.bones[f"hand_{s}"].head_local).x
+        mids = []
+        for x0 in np.arange(min(sh_x, wr_x) + 0.06, max(sh_x, wr_x) - 0.02, 0.02):
+            sl = on & (np.abs(rw[:, 0] - x0) < 0.01)
+            if sl.sum() > 10:
+                mids.append([(rw[sl, 1].max() + rw[sl, 1].min()) / 2, (rw[sl, 2].max() + rw[sl, 2].min()) / 2])
+        b = rig.matrix_world @ rig.data.bones[f"upperarm_{s}"].head_local
+        dy, dz = np.median(np.array(mids), 0) - np.array([b.y, b.z])
+        shifts[s] = rig.matrix_world.inverted().to_3x3() @ Vector((0, dy, dz))
+        print(f"arm {s}: chain moved {dy * 100:+.1f} cm in y, {dz * 100:+.1f} cm in z to the middle of the limb "
+              f"({len(mids)} slices)")
+    old_hand = rig.matrix_world @ rig.data.bones[weapon.parent_bone].head_local if weapon else None
+    bpy.ops.object.select_all(action="DESELECT")
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    for s, d in shifts.items():
+        b0 = rig.data.edit_bones[f"upperarm_{s}"]
+        for b in [b0] + list(b0.children_recursive):
+            b.head, b.tail = b.head + d, b.tail + d
+    bpy.ops.object.mode_set(mode="OBJECT")
+    if weapon:
+        weapon.matrix_world = Matrix.Translation(rig.matrix_world @ rig.data.bones[weapon.parent_bone].head_local
+                                                 - old_hand) @ weapon.matrix_world
+    bpy.context.view_layer.update()
+# the weapon was placed for the old body's open hand; with --hand it is slid across its own length (not along it,
+# nor turned) so that its shaft runs through the middle of the sheet's fist: the far half of the hand, in the rest pose
+if weapon and HAND:
+    hb = names.index(weapon.parent_bone)
+    wr = np.array((rig.matrix_world @ rig.data.bones[weapon.parent_bone].head_local)[:])
+    rw = (np.array(body.matrix_world) @ np.c_[rest, np.ones(n)].T).T[:, :3]
+    fist = (W[:, hb] > 0.6) & (np.linalg.norm(rw - wr, axis=1) > 0.4 * float(HAND))
+    c = rw[fist].mean(0)
+    wv = np.array([(weapon.matrix_world @ v.co)[:] for v in weapon.data.vertices])
+    m = wv.mean(0)
+    axis = np.linalg.svd(wv - m, full_matrices=False)[2][0]
+    q = m + axis * ((c - m) @ axis)
+    weapon.matrix_world = Matrix.Translation(Vector(c - q)) @ weapon.matrix_world
+    print(f"weapon moved {np.linalg.norm(c - q) * 100:.1f} cm to run through the fist ({int(fist.sum())} vertices)")
 # the Hunyuan surfaces are single sheets in places (cloaks, torn hems) with some faces turned inward; drawn one-sided
 # those show as holes, so the body is drawn from both sides
 for m in body.data.materials:

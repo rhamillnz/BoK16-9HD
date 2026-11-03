@@ -56,6 +56,8 @@ const VIEWS: [string, string, number][] = [
   ['Back', 'back', Math.PI],
   ['Face', 'face', Math.PI / 8],
   ['Feet', 'feet', Math.PI / 3],
+  ['Right hand', 'hand_r', -Math.PI / 3],
+  ['Left hand', 'hand_l', Math.PI / 3],
 ];
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -78,6 +80,14 @@ const roomEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
 const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 200);
 const controls = new OrbitControls(camera, renderer.domElement);
+// for scripted screenshots: window.__view.look([x,y,z] target, [x,y,z] camera position)
+(window as unknown as { __view: unknown }).__view = {
+  look(t: number[], p: number[]) {
+    controls.target.set(t[0]!, t[1]!, t[2]!);
+    camera.position.set(p[0]!, p[1]!, p[2]!);
+    controls.update();
+  },
+};
 controls.enableDamping = true;
 controls.target.set(0, 1, 0);
 camera.position.set(0, 1.2, 6);
@@ -376,6 +386,19 @@ function frame(view: string): void {
         ? p.clone().add(new THREE.Vector3(0, 0.08 * h, 0))
         : box.getCenter(new THREE.Vector3()).setY(box.max.y - 0.1 * h);
     dist = Math.max(0.9, 0.5 * h);
+  }
+  if (view.startsWith('hand_') && shown[0]) {
+    // Close on one hand bone, to see whether the hand and its weapon sit on it.
+    const s = shown[0];
+    s.root.updateMatrixWorld(true);
+    let hand: THREE.Object3D | undefined;
+    s.root.traverse((o) => {
+      if (!hand && o.name.toLowerCase() === view) hand = o;
+    });
+    if (hand) {
+      target = hand.getWorldPosition(new THREE.Vector3());
+      dist = 0.8;
+    }
   }
   if (view === 'feet' && shown[0]) {
     // Low and close on the soles, to see where they meet the ground.
