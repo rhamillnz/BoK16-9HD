@@ -246,35 +246,78 @@ def recolor(obj):
     uv = np.zeros(len(me.loops) * 2)
     me.uv_layers.active.data.foreach_get("uv", uv)
     uv = uv.reshape(-1, 2) * (w, h) - 0.5
-    # the height of every texel the legs use: each triangle rasterised in UV space, z interpolated across it
-    zmap = np.full((h, w), np.nan, np.float32)
+
+    def raster(vals):
+        """A per-vertex value at every texel the legs use (each triangle rasterised in UV space, the value
+        interpolated across it), a few texels of margin round each island so filtering and mipmaps blend into
+        the same colours, and which face each texel belongs to."""
+        out = np.full((h, w, vals.shape[1]), np.nan, np.float32)
+        fmap = np.full((h, w), -1, np.int32)
+        for p in me.polygons:
+            li, vi = list(p.loop_indices), list(p.vertices)
+            for k in range(1, len(li) - 1):
+                t = uv[[li[0], li[k], li[k + 1]]]
+                v3 = vals[[vi[0], vi[k], vi[k + 1]]]
+                x0, y0 = np.floor(t.min(0)).astype(int)
+                x1, y1 = np.ceil(t.max(0)).astype(int)
+                x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, w - 1), min(y1, h - 1)
+                d = (t[1, 1] - t[2, 1]) * (t[0, 0] - t[2, 0]) + (t[2, 0] - t[1, 0]) * (t[0, 1] - t[2, 1])
+                if x1 < x0 or y1 < y0 or abs(d) < 1e-9:
+                    continue
+                gx, gy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+                a = ((t[1, 1] - t[2, 1]) * (gx - t[2, 0]) + (t[2, 0] - t[1, 0]) * (gy - t[2, 1])) / d
+                b = ((t[2, 1] - t[0, 1]) * (gx - t[2, 0]) + (t[0, 0] - t[2, 0]) * (gy - t[2, 1])) / d
+                c = 1 - a - b
+                ins = (a > -0.02) & (b > -0.02) & (c > -0.02)
+                out[gy[ins], gx[ins]] = (a[ins, None] * v3[0] + b[ins, None] * v3[1] + c[ins, None] * v3[2])
+                fmap[gy[ins], gx[ins]] = p.index
+        for _ in range(6):
+            pad = np.pad(out, ((1, 1), (1, 1), (0, 0)), constant_values=np.nan)
+            fpad = np.pad(fmap, 1, constant_values=-1)
+            nbs = [(pad[1:-1, :-2], fpad[1:-1, :-2]), (pad[1:-1, 2:], fpad[1:-1, 2:]),
+                   (pad[:-2, 1:-1], fpad[:-2, 1:-1]), (pad[2:, 1:-1], fpad[2:, 1:-1])]
+            nb = np.stack([n for n, _ in nbs])
+            fill = np.isnan(out[..., 0]) & ~np.all(np.isnan(nb[..., 0]), 0)
+            out[fill] = np.nanmean(nb[:, fill], 0)
+            for _, fn in reversed(nbs):
+                take = fill & (fn >= 0)
+                fmap[take] = fn[take]
+        return out, fmap
+
+    zmap, fmap = raster(co[:, 2:3])
+    zmap = zmap[..., 0]
+    # the backs of the donor's legs can be painted darker (Locklear's were under his cloak when his texture was
+    # made): where a face's own colour is far from the colour the fronts of the legs have at its height it is
+    # brought to it, blended smoothly from face to face through the vertices; small differences (folds, seams,
+    # the boot against the foot) stay, and so do the feet, which no cloak covered
+    nf = len(me.polygons)
+    ok = fmap >= 0
+    fid = fmap[ok]
+    cnt = np.bincount(fid, minlength=nf)
+    fcol = np.stack([np.bincount(fid, px[ok, ch], minlength=nf) for ch in range(3)], 1) / np.maximum(cnt, 1)[:, None]
+    fz = np.array([co[list(p.vertices), 2].mean() for p in me.polygons])
+    has = cnt > 0
+    front = has & (np.array([p.normal[1] for p in me.polygons]) < -0.4)
+    want_col = np.zeros((nf, 3))
+    for i in range(nf):
+        near = front & (np.abs(fz - fz[i]) < 0.03)
+        want_col[i] = np.median(fcol[near], 0) if near.any() else fcol[i]
+    lum_r = np.log(np.maximum(want_col.mean(1), 1e-3) / np.maximum(fcol.mean(1), 1e-3))
+    s_ = np.clip((np.abs(lum_r) - 0.12) / 0.25, 0, 1)
+    s_ = s_ * s_ * (3 - 2 * s_) * np.clip((fz - 0.10) / 0.05, 0, 1)
+    # shifted rather than scaled: a near-black face scaled up comes out the wrong hue
+    shift = (want_col - fcol) * s_[:, None]
+    shift[~has] = 0
+    vs, vn = np.zeros((len(co), 3)), np.zeros(len(co))
     for p in me.polygons:
-        li, vi = list(p.loop_indices), list(p.vertices)
-        for k in range(1, len(li) - 1):
-            t = uv[[li[0], li[k], li[k + 1]]]
-            z = co[[vi[0], vi[k], vi[k + 1]], 2]
-            x0, y0 = np.floor(t.min(0)).astype(int)
-            x1, y1 = np.ceil(t.max(0)).astype(int)
-            x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, w - 1), min(y1, h - 1)
-            d = (t[1, 1] - t[2, 1]) * (t[0, 0] - t[2, 0]) + (t[2, 0] - t[1, 0]) * (t[0, 1] - t[2, 1])
-            if x1 < x0 or y1 < y0 or abs(d) < 1e-9:
-                continue
-            gx, gy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
-            a = ((t[1, 1] - t[2, 1]) * (gx - t[2, 0]) + (t[2, 0] - t[1, 0]) * (gy - t[2, 1])) / d
-            b = ((t[2, 1] - t[0, 1]) * (gx - t[2, 0]) + (t[0, 0] - t[2, 0]) * (gy - t[2, 1])) / d
-            c = 1 - a - b
-            inside = (a > -0.02) & (b > -0.02) & (c > -0.02)
-            zmap[gy[inside], gx[inside]] = (a * z[0] + b * z[1] + c * z[2])[inside]
-    # a few texels of margin round each island, so filtering and mipmaps blend into the same colours
-    for _ in range(6):
-        pad = np.pad(zmap, 1, constant_values=np.nan)
-        nb = np.stack([pad[1:-1, :-2], pad[1:-1, 2:], pad[:-2, 1:-1], pad[2:, 1:-1]])
-        fill = np.isnan(zmap) & ~np.all(np.isnan(nb), 0)
-        zmap[fill] = np.nanmean(nb[:, fill], 0)
+        for vi in p.vertices:
+            vs[vi] += shift[p.index]
+            vn[vi] += 1
+    smap = np.nan_to_num(raster(vs / np.maximum(vn, 1)[:, None])[0])
+    print(f"faces brought to their height's colour: {(s_ > 0.5).sum()} of {has.sum()}")
     used = ~np.isnan(zmap)
-    have = {"trouser": face_samples(obj, lambda c: c[2] > BOOT_TOP + 0.02),
-            "boot": face_samples(obj, lambda c: 0.04 < c[2] < BOOT_TOP - 0.02)}
-    rgb, zz = px[used, :3], zmap[used]
+    rgb, zz = np.clip(px[used, :3] + smap[used], 0, 1), zmap[used]
+    have = {"trouser": rgb[zz > BOOT_TOP + 0.02], "boot": rgb[(zz > 0.04) & (zz < BOOT_TOP - 0.02)]}
     out = {}
     for k in ("trouser", "boot"):
         m_s, s_s = have[k].mean(0), have[k].std(0) + 1e-3
