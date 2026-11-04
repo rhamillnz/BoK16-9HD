@@ -12,7 +12,7 @@ import sys
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 argv = sys.argv[sys.argv.index("--") + 1:]
@@ -36,21 +36,62 @@ def posed(o):
     return c.reshape(-1, 3)
 
 
+# the weapon in the body's fist: fix_arms.py seated it in the sheet's fist, which is gone. In the attack clip the
+# right hand is closed; the middle of its curled fingers, carried back to the rest pose through the hand bone, is
+# where the grip goes, and the weapon slides sideways (not along its length) until its axis runs through it.
+if weapon and "--no-seat" not in argv:
+    t = ad.nla_tracks.get("attack")
+    ad.action = None
+    for tt in ad.nla_tracks:
+        tt.mute = t is None or tt.name != t.name
+    st = t.strips[0]
+    bpy.context.scene.frame_set(int(st.frame_start + 0.5 * (st.frame_end - st.frame_start)))
+    bpy.context.view_layer.update()
+    U = posed(under) @ np.array(under.matrix_world)[:3, :3].T + np.array(under.matrix_world)[:3, 3]
+    gn = [g.name for g in under.vertex_groups]
+    cols = [j for j, nm in enumerate(gn) if nm.split("_")[0] in ("index", "middle", "ring", "pinky") and nm.endswith("_r")
+            and nm.split("_")[1] in ("01", "02", "03")]
+    fw = np.zeros(len(under.data.vertices))
+    for v in under.data.vertices:
+        for g in v.groups:
+            if g.group in cols:
+                fw[v.index] += g.weight
+    c = U[fw > 0.5].mean(0)
+    curl = rig.pose.bones["middle_02_r"].matrix_basis.to_quaternion().angle
+    assert curl > 0.5, "the attack clip did not evaluate: the fingers are straight"
+    pb = rig.pose.bones[weapon.parent_bone]
+    Mp = np.array(rig.matrix_world) @ np.array(pb.matrix)
+    c_local = np.linalg.inv(Mp) @ np.r_[c, 1]
+    for tt in ad.nla_tracks:
+        tt.mute = True
+    for pb_ in rig.pose.bones:
+        pb_.matrix_basis = Matrix.Identity(4)
+    bpy.context.scene.frame_set(1)
+    bpy.context.view_layer.update()
+    c_rest = (np.array(rig.matrix_world) @ np.array(pb.bone.matrix_local) @ c_local)[:3]
+    wv = np.array([weapon.matrix_world @ v.co for v in weapon.data.vertices])
+    wc = wv.mean(0)
+    ax = np.linalg.svd(wv - wc)[2][0]
+    off = (c_rest - wc) - ((c_rest - wc) @ ax) * ax
+    weapon.matrix_world = Matrix.Translation(Vector(off)) @ weapon.matrix_world
+    print(f"weapon seated in the fist: moved {np.linalg.norm(off) * 100:.1f} cm")
+
 if "--keep-hidden" not in argv:
     spolys = [p.vertices[:] for p in shell.data.polygons]
     upolys = [p.vertices[:] for p in under.data.polygons]
     shown = np.zeros(len(under.data.vertices), bool)
-    frames = [(None, 0)]
+    frames = []
     for t in ad.nla_tracks:
         st = t.strips[0]
         frames += [(t, f) for f in np.linspace(st.frame_start, st.frame_end, 6)]
+    frames.append((None, 0))  # the rest pose last: resetting the pose stops the clips evaluating afterwards
     for t, f in frames:
         ad.action = None
         for tt in ad.nla_tracks:
-            tt.mute = tt is not t
+            tt.mute = t is None or tt.name != t.name
         if t is None:
             for pb in rig.pose.bones:
-                pb.matrix_basis.identity()
+                pb.matrix_basis = Matrix.Identity(4)
         bpy.context.scene.frame_set(int(round(f)) if t else 1)
         S, U = posed(shell), posed(under)
         bvh = BVHTree.FromPolygons([Vector(c) for c in S], spolys)
@@ -75,6 +116,7 @@ if "--keep-hidden" not in argv:
     bm.free()
     print(f"under: kept {len(keepf)} of {len(upolys)} faces (the rest stay covered)")
 
+
 for o in (shell, under):
     for m in o.data.materials:
         m.use_backface_culling = False
@@ -82,7 +124,7 @@ ad.action = None
 for t in ad.nla_tracks:
     t.mute = False
 for pb in rig.pose.bones:
-    pb.matrix_basis.identity()
+    pb.matrix_basis = Matrix.Identity(4)
 bpy.ops.object.select_all(action="DESELECT")
 for o in [rig, shell, under] + ([weapon] if weapon else []):
     o.select_set(True)

@@ -482,7 +482,9 @@ if CUT is not None:
     bones = rig.data.bones
     kill = np.zeros(n, bool)
     hand_cols = [j for j, nm in enumerate(names) if nm.split("_")[0] in ("hand", "thumb", "index", "middle", "ring", "pinky")]
-    hw = X[:, hand_cols].sum(1)
+    # the shell's own hand weights (fix_arms.py's) count too: a rule above (a cloak's) may have taken a glove's away
+    shand = [j for j, nm in enumerate(snames) if nm.split("_")[0] in ("hand", "thumb", "index", "middle", "ring", "pinky")]
+    hw = np.maximum(X[:, hand_cols].sum(1), Ws[:, shand].sum(1))
     for s in "lr":
         w = np.array(bones[f"hand_{s}"].head_local[:])
         d = w - np.array(bones[f"lowerarm_{s}"].head_local[:])

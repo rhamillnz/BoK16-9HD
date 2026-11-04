@@ -1,7 +1,7 @@
 """Put a body inside a rigged sheet character's shell: the base character's body, carried onto the character's
 fitted rig and shrunk or grown to sit just inside the shell.
 
-blender -b -P layer_body.py -- <rigged.glb> <base_body.gltf> <out.blend> [--inset 0.006] [--grow 0.03] [--reach 0.05]
+blender -b -P layer_body.py -- <rigged.glb> <base_body.gltf> <out.blend> [--inset 0.006] [--grow 0.03] [--reach 0.05] [--hand-scale 1.4]
 
 The sheet characters (rig_sheet.py and the fix_* steps after it) are one closed shell with nothing under it, so any
 gap that opens in a pose shows the background. The base character (Universal Base Characters' Superhero_Male) is on
@@ -38,6 +38,24 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=os.path.abspath(rigged))
 rig = next(o for o in bpy.data.objects if o.type == "ARMATURE")
 shell = bpy.data.objects["body"]
+# --hand-scale: fix_arms.py sized the hand bones to the sheet's closed fists (15 cm, wrist to fingertip), which makes
+# an open hand far too small (13 cm against a man's 19). The hand and finger bones are scaled about the wrist, and the
+# body's hands follow them; the weapon keeps its place in the world.
+HSCALE = opt("--hand-scale", 1.0)
+if HSCALE != 1.0:
+    weapon_ = bpy.data.objects.get("weapon")
+    wm = weapon_.matrix_world.copy() if weapon_ else None
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    for s_ in "lr":
+        hb = rig.data.edit_bones[f"hand_{s_}"]
+        w_ = hb.head.copy()
+        for b_ in [hb] + list(hb.children_recursive):
+            b_.head, b_.tail = w_ + (b_.head - w_) * HSCALE, w_ + (b_.tail - w_) * HSCALE
+    bpy.ops.object.mode_set(mode="OBJECT")
+    if weapon_:
+        weapon_.matrix_world = wm
+    print(f"hands scaled x{HSCALE:.2f}")
 mine = set(bpy.data.objects)
 bpy.ops.import_scene.gltf(filepath=os.path.abspath(base_path))
 new = [o for o in bpy.data.objects if o not in mine and not o.name.startswith("Icosphere")]
