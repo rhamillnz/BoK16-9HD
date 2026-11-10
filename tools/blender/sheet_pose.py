@@ -53,7 +53,9 @@ def posed(o):
     c = np.empty(len(m.vertices) * 3)
     m.vertices.foreach_get("co", c)
     e.to_mesh_clear()
-    return c.reshape(-1, 3) @ np.array(o.matrix_world)[:3, :3].T + np.array(o.matrix_world)[:3, 3]
+    # in the rig's own space (a rig can be scaled: Gorath's is 1.07), where the bones' rest matrices are
+    rel = np.array(rig.matrix_world.inverted() @ o.matrix_world)
+    return c.reshape(-1, 3) @ rel[:3, :3].T + rel[:3, 3]
 
 
 # the sheet shape, from the first rig

@@ -1,6 +1,6 @@
 """Move a rigged sheet character's leg bones into the middle of its legs.
 
-blender -b -P fix_legs.py -- <in.glb> <out.glb> [--shift x,y] [--back 0.15]
+blender -b -P fix_legs.py -- <in.glb> <out.glb> [--shift x,y] [--back 0.15] [--neck a,b]
 
 The party rig's legs are the base character's. A sheet character's legs can stand somewhere else: Owyn's (Locklear's
 borrowed lower legs, on his own thighs) are 2-3 cm wider apart and 5-7 cm further forward, so the bones run down the
@@ -10,6 +10,10 @@ its depth towards the back, where the joint sits), and the whole leg chain (thig
 by the average offset, the same on both sides (mirrored). Moving the chain as one keeps every bone's rest direction,
 so the clips play exactly as before; only the pivots move into the legs. --shift x,y sets the move (metres, the
 model's left side; the right side is mirrored) instead of measuring it. The mesh and its weights are unchanged.
+
+--neck a,b does the same for a sheet character with a longer neck than the rig's (Gorath's head stands 11 cm higher
+than the others' on the same spine): the neck and everything on it go up a metres, and the head b metres more, so the
+head turns about its own neck and not about the middle of the throat.
 """
 import os
 import sys
@@ -84,6 +88,16 @@ for s, sg in (("l", 1), ("r", -1)):
     for b in chain(eb[f"thigh_{s}"]):
         b.head += v
         b.tail += v
+NECK = opt("--neck", None)
+if NECK:
+    a_, b_ = (float(x) for x in NECK.split(","))
+    eb["neck_01"].use_connect = False
+    eb["Head"].use_connect = False
+    for nm, dz in (("neck_01", a_), ("Head", b_)):
+        for b in chain(eb[nm]):
+            b.head.z += dz
+            b.tail.z += dz
+    print(f"neck moved up {a_ * 100:.1f} cm, the head {(a_ + b_) * 100:.1f} cm")
 bpy.ops.object.mode_set(mode="OBJECT")
 
 for m in body.data.materials:

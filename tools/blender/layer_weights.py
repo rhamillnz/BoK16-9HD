@@ -70,7 +70,9 @@ def posed(o):
     c = np.empty(len(m.vertices) * 3)
     m.vertices.foreach_get("co", c)
     e.to_mesh_clear()
-    return c.reshape(-1, 3) @ np.array(o.matrix_world)[:3, :3].T + np.array(o.matrix_world)[:3, 3]
+    # in the rig's own space (a rig can be scaled: Gorath's is 1.07), where the bones' matrices are
+    rel = np.array(rig.matrix_world.inverted() @ o.matrix_world)
+    return c.reshape(-1, 3) @ rel[:3, :3].T + rel[:3, 3]
 
 
 bpy.context.view_layer.update()
@@ -283,8 +285,21 @@ for i in range(n):
 off *= np.clip((S_T[:, 2] - rig.data.bones["pelvis"].head_local.z + 0.02) / 0.04, 0, 1)
 keep = np.zeros(len(names), bool)
 keep[trunk] = True
+# what a rule leaves with no weight at all follows the trunk where the body nearest it in the rest pose does (its
+# trunk weights), or the chest: never an even share of every trunk bone, which pins it to the root on the ground
+W_Tt = W_T * (keep & (np.array(names) != "root"))
+W_Tt[W_Tt.sum(1) < 1e-6, names.index("spine_03")] = 1
+W_Tt /= W_Tt.sum(1, keepdims=True)
+
+
+def refill(X):
+    z = X.sum(1) < 1e-6
+    X[z] = W_Tt[z]
+    return X
+
+
 X = X * np.where(keep, 1.0, 1 - off[:, None])
-X[(X.sum(1) < 1e-6)] = np.where(keep, 1.0, 0) / keep.sum()
+X = refill(X)
 print(f"rigid on the trunk: {int((off > 0.5).sum())} vertices")
 # and whatever lies behind the line of the back in the sheet's pose (a backpack, a bedroll, a cloak's shoulders):
 # the sheet's arms hang at the sides and never reach behind the back, but they touch what hangs there
@@ -299,6 +314,14 @@ if SHEET or ARMS:
     behind = np.clip((S[:, 1] - yb - 0.01) / 0.02, 0, 1)
     # only from the hips up: below them a tunic's or cloak's back hangs over the legs and keeps its own weights
     behind *= np.clip((S[:, 2] - rig.data.bones["pelvis"].head_local.z + 0.02) / 0.04, 0, 1)
+    # but not hair: a ponytail or long hair hangs behind the neck and goes with the head (where the generator fused
+    # it to a pack or bedroll behind it, the two are cut apart below)
+    headc = [names.index(x) for x in ("neck_01", "neck_02", "Head") if x in names]
+    neck_z = rig.data.bones["neck_01"].head_local.z
+    hs0 = X[:, headc].sum(1) / np.maximum(X.sum(1), 1e-9)
+    hair = np.clip((hs0 - 0.3) / 0.4, 0, 1) * (S[:, 2] > neck_z - 0.04)
+    behind_hair = behind * hair
+    behind *= 1 - hair
     # carried as one piece, from the pelvis at the hips to the chest bone at the chest, so it bends with the back
     # and its bottom stays down over what it covered in the sheet (unpainted there)
     z0, z1 = rig.data.bones["pelvis"].head_local.z, rig.data.bones["spine_03"].head_local.z
@@ -317,7 +340,7 @@ if CAPE is not None and (SHEET or ARMS):
     armc = np.array([nm.split("_")[0] in ("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky")
                      for nm in names])
     X = X * np.where(armc, 1 - capef[:, None], 1.0)
-    X[(X.sum(1) < 1e-6)] = np.where(keep, 1.0, 0) / keep.sum()
+    X = refill(X)
     print(f"cape: {int((capef > 0.5).sum())} vertices off the arms")
 
 # cloth below the hips (fix_cloak.py's rule): what is not on a leg (more than --behind behind the thigh and shin
@@ -327,9 +350,10 @@ if CAPE is not None and (SHEET or ARMS):
 FOLLOW = float(opt("--follow", 0.45))
 LEG = float(opt("--leg", 9))  # off by default: baggy trousers stand 9-10 cm off the bone and are still legs
 BEHIND = float(opt("--behind", 0.11))
-bones_ = rig.data.bones
-hip_z = bones_["pelvis"].head_local.z
-ankle_z = max(bones_["foot_l"].head_local.z, bones_["foot_r"].head_local.z)
+# the sheet is in the sheet pose (which can move the legs): measure it against the posed bones, not the rest pose
+bones_ = rig.pose.bones
+hip_z = bones_["pelvis"].head.z
+ankle_z = max(bones_["foot_l"].head.z, bones_["foot_r"].head.z)
 
 
 def seg_(p, a, b):
@@ -340,14 +364,38 @@ def seg_(p, a, b):
 
 
 on_leg = np.zeros(n)
+dleg = np.full(n, np.inf)
 for sd in "lr":
-    d1, q1 = seg_(S, bones_[f"thigh_{sd}"].head_local, bones_[f"calf_{sd}"].head_local)
-    d2, q2 = seg_(S, bones_[f"calf_{sd}"].head_local, bones_[f"foot_{sd}"].head_local)
+    d1, q1 = seg_(S, bones_[f"thigh_{sd}"].head, bones_[f"calf_{sd}"].head)
+    d2, q2 = seg_(S, bones_[f"calf_{sd}"].head, bones_[f"foot_{sd}"].head)
     d, q = np.where(d1 < d2, d1, d2), np.where((d1 < d2)[:, None], q1, q2)
+    dleg = np.minimum(dleg, d)
     offl = np.clip((d - LEG) / 0.03, 0, 1)
     beh = np.clip((S[:, 1] - q[:, 1] - BEHIND) / 0.03, 0, 1)  # the back is +y
     on_leg = np.maximum(on_leg, 1 - np.maximum(offl, beh))
-cloth = (1 - on_leg) * np.clip((hip_z - S[:, 2]) / 0.06, 0, 1) * (S[:, 2] > ankle_z + 0.03)
+# --cloak D: a cloak hanging beside the legs (not only behind them) is cloth too wherever it stands more than D
+# metres off the body in the sheet's pose; a trouser leg never does. Off unless given (a skirt of loose cloth can
+# lie against the legs).
+CLOAK = opt("--cloak", None)
+if CLOAK is not None:
+    # (and more than 10 cm from the leg bones: a wide boot or a trouser leg stands well off a thin body leg)
+    on_leg *= 1 - np.clip((dist - float(CLOAK)) / 0.02, 0, 1) * np.clip((dleg - 0.10) / 0.02, 0, 1)
+# the boots are always on the legs, however big (within 8 cm of the foot bones, ankle to toes)
+for sd in "lr":
+    fh, bh, bt = (np.array(v_[:]) for v_ in (bones_[f"foot_{sd}"].head, bones_[f"ball_{sd}"].head,
+                                             bones_[f"ball_{sd}"].tail))
+    d3, _ = seg_(S, fh, bh)
+    d4, _ = seg_(S, bh, bh + 2 * (bt - bh))  # a big boot's toe runs well past the toe bone
+    on_leg = np.maximum(on_leg, 1 - np.clip((np.minimum(d3, d4) - 0.08) / 0.02, 0, 1))
+    # and a wide boot's sole and toe cap, measured flat: below the ankle and in front of the heel, within 15 cm of the
+    # foot's line seen from above (a cloak's hem down there hangs behind the heel)
+    flat = np.array([1.0, 1.0, 0.0])
+    d5, _ = seg_(S * flat, fh * flat, (bh + 2 * (bt - bh)) * flat)
+    low = (S[:, 2] < fh[2] + 0.06) & (S[:, 1] < fh[1] + 0.04)
+    on_leg = np.maximum(on_leg, low * (1 - np.clip((d5 - 0.15) / 0.02, 0, 1)))
+# down to the hem: a cloak's hem stops at the boots, and left on the legs it is pinned to them (the feet themselves
+# are on the leg: in front of the shin bone, or a few centimetres behind it)
+cloth = (1 - on_leg) * np.clip((hip_z - S[:, 2]) / 0.06, 0, 1)
 upper_ = [j for j, nm in enumerate(names) if nm.split("_")[0] in
           ("clavicle", "upperarm", "lowerarm", "hand", "index", "middle", "ring", "pinky", "thumb", "neck", "Head")]
 cloth *= X[:, upper_].sum(1) < 0.5
@@ -359,6 +407,17 @@ cw[:, names.index("thigh_l")] = share * side_l
 cw[:, names.index("thigh_r")] = share * (1 - side_l)
 X = (1 - cloth)[:, None] * X + cloth[:, None] * cw
 print(f"cloth below the hips: {int((cloth > 0.5).sum())} vertices")
+# nothing above the hips follows a shin or a foot, and the thighs fade out within 15 cm over them: a cloak matched to
+# the body only at its hem would otherwise carry the calf's weight up to the armpit by inpainting, and swing with it
+zr = S_T[:, 2] - rig.data.bones["pelvis"].head_local.z
+lower_ = [j for j, nm in enumerate(names) if nm.split("_")[0] in ("calf", "foot", "ball")]
+thigh_ = [j for j, nm in enumerate(names) if nm.split("_")[0] == "thigh"]
+up_ = zr > 0.05
+moved = int((up_ & (X[:, lower_].sum(1) > 0.05)).sum())
+X[:, lower_] *= 1 - np.clip((zr[:, None] - 0.0) / 0.05, 0, 1)
+X[:, thigh_] *= 1 - np.clip((zr[:, None] - 0.05) / 0.10, 0, 1)
+X = refill(X)
+print(f"legs off the upper body: {moved} vertices")
 
 # the arms against the sides: in the sheet the arms hang down the flanks and the generator fused sleeve and side into
 # one surface. Below the shoulders (--seam metres under the shoulder joint) that surface is cut along the line where
@@ -384,8 +443,36 @@ if SHEET or ARMS:
         arm_side = (a > 0.5)[:, None]
         X = np.where(arm_side, X * np.where(others, 1 - below[:, None], 1.0),
                      X * np.where(others, 1.0, 1 - below[:, None]))
-    X[(X.sum(1) < 1e-6)] = np.where(keep, 1.0, 0) / keep.sum()
+    X = refill(X)
     print(f"arm seams: {len(seam_faces)} faces along the armpits")
+    # hair and what hangs behind it: faces behind the neck whose corners go one with the head, one with the back
+    hs = X[:, headc].sum(1) / np.maximum(X.sum(1), 1e-9)
+    region = np.maximum(behind, behind_hair) > 0.5  # clear of the body: never the nape itself
+    nh = 0
+    for k, f in enumerate(spolys_):
+        h_ = hs[list(f)]
+        if h_.min() < 0.5 < h_.max() and region[list(f)].any():
+            seam_faces.add(k)
+            nh += 1
+    print(f"hair seam: {nh} faces between the hair and the pack")
+# the throat: a sheet character's chin can sit right at the neck joint, so the copied weights go from chest to head
+# in a centimetre or two and the throat bunches up when the head nods. Over the neck (from --neck-drop under the
+# neck joint up to the head joint, within 11 cm of the neck) the weights are smoothed --neck-smooth times.
+NS = int(opt("--neck-smooth", 40))
+if NS:
+    nb_ = rig.data.bones["neck_01"].head_local
+    hz = rig.data.bones["Head"].head_local.z
+    rr = np.linalg.norm(S_T[:, :2] - np.array([nb_.x, nb_.y]), axis=1)
+    neck = (S_T[:, 2] > nb_.z - float(opt("--neck-drop", 0.07))) & (S_T[:, 2] < hz) & (rr < 0.11)
+    if SHEET or ARMS:
+        neck &= behind_hair < 0.5
+    deg_ = np.bincount(e.ravel(), minlength=n).astype(float)
+    for _ in range(NS):
+        acc = np.zeros_like(X)
+        np.add.at(acc, e[:, 0], X[e[:, 1]])
+        np.add.at(acc, e[:, 1], X[e[:, 0]])
+        X = np.where((neck & (deg_ > 0))[:, None], acc / np.maximum(deg_, 1)[:, None], X)
+    print(f"neck: {int(neck.sum())} vertices smoothed")
 order = np.argsort(-X, 1)[:, 4:]
 np.put_along_axis(X, order, 0, 1)
 X /= np.maximum(X.sum(1, keepdims=True), 1e-8)
@@ -485,6 +572,7 @@ if CUT is not None:
     # the shell's own hand weights (fix_arms.py's) count too: a rule above (a cloak's) may have taken a glove's away
     shand = [j for j, nm in enumerate(snames) if nm.split("_")[0] in ("hand", "thumb", "index", "middle", "ring", "pinky")]
     hw = np.maximum(X[:, hand_cols].sum(1), Ws[:, shand].sum(1))
+    wsl = []
     for s in "lr":
         w = np.array(bones[f"hand_{s}"].head_local[:])
         d = w - np.array(bones[f"lowerarm_{s}"].head_local[:])
@@ -492,13 +580,181 @@ if CUT is not None:
         past = (rest - w) @ d
         near = np.linalg.norm(rest - w, axis=1) < 0.25
         kill |= near & (past > cut) & (hw > 0.3)
+        # and where the glove was in the sheet: a rule above (a cloak's) can have handed a glove to the trunk, which
+        # leaves it at the hip in the rest pose, far from the rest wrist
+        if SHEET or ARMS:
+            Mh, Ml = bone_mats[f"hand_{s}"], bone_mats[f"lowerarm_{s}"]
+            ws = (Mh @ np.r_[w, 1])[:3]
+            es = (Ml @ np.r_[np.array(bones[f"lowerarm_{s}"].head_local[:]), 1])[:3]
+            ds = (ws - es) / np.linalg.norm(ws - es)
+            kill |= (np.linalg.norm(S - ws, axis=1) < 0.25) & ((S - ws) @ ds > cut) & (Ws[:, shand].sum(1) > 0.3)
+            wsl.append(ws)
     bm = bmesh.new()
     bm.from_mesh(sm)
     bm.verts.ensure_lookup_table()
+    oid = bm.verts.layers.int.new("oid")
+    for v_ in bm.verts:
+        v_[oid] = v_.index
     bmesh.ops.delete(bm, geom=[bm.verts[i] for i in np.nonzero(kill)[0]], context="VERTS")
+    # then the loose crumbs a glove leaves (small pieces near where the sheet's hands were, whatever they now follow)
+    # and slivers (small pieces stretched long, a strand from a glove's fingers to the hip that the weights pull
+    # between hand and pelvis)
+    seen_, crumbs = set(), []
+    at_ = {}  # the shell is split at UV seams: vertices at one spot are one piece
+    for v_ in bm.verts:
+        at_.setdefault(tuple(np.round(np.array(v_.co[:]) / 0.0005).astype(int)), []).append(v_)
+    for v0 in bm.verts:
+        if v0 in seen_:
+            continue
+        comp_, st_ = [], [v0]
+        seen_.add(v0)
+        while st_:
+            x_ = st_.pop()
+            comp_.append(x_)
+            for y_ in [e_.other_vert(x_) for e_ in x_.link_edges] +                     at_[tuple(np.round(np.array(x_.co[:]) / 0.0005).astype(int))]:
+                if y_ not in seen_:
+                    seen_.add(y_)
+                    st_.append(y_)
+        if len(comp_) >= 60:
+            continue
+        ids = np.array([x_[oid] for x_ in comp_])
+        long_ = (rest[ids].max(0) - rest[ids].min(0)).max() > 0.2
+        by_hand = any((np.linalg.norm(S[ids] - w_, axis=1) < 0.2).any() for w_ in wsl)
+        if long_ or by_hand:
+            crumbs += comp_
+    bmesh.ops.delete(bm, geom=crumbs, context="VERTS")
+    bm.verts.layers.int.remove(oid)
     bm.to_mesh(sm)
     bm.free()
-    print(f"hands: {int(kill.sum())} shell vertices cut")
+    print(f"hands: {int(kill.sum())} shell vertices cut, and {len(crumbs)} of crumbs and slivers")
+
+# ---- 5. pinholes: the generator leaves small holes (a few triangles missing in a bedroll's end). The shell is welded
+# where its pieces coincide (they share weights already) and holes of under --hole metres round are filled.
+HOLE = float(opt("--hole", 0.06))
+bm = bmesh.new()
+bm.from_mesh(sm)
+bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0005)
+bm.edges.ensure_lookup_table()
+bd = [e_ for e_ in bm.edges if len(e_.link_faces) == 1]
+par = {}
+
+
+def fnd2(x):
+    while par.get(x, x) != x:
+        x = par[x]
+    return x
+
+
+for e_ in bd:
+    a_, b_ = fnd2(e_.verts[0].index), fnd2(e_.verts[1].index)
+    if a_ != b_:
+        par[a_] = b_
+loops = {}
+for e_ in bd:
+    loops.setdefault(fnd2(e_.verts[0].index), []).append(e_)
+small = [es for es in loops.values() if sum(e_.calc_length() for e_ in es) < HOLE and len(es) <= 16]
+uvl = bm.loops.layers.uv.active
+before = set(bm.faces)
+for es in small:
+    bmesh.ops.holes_fill(bm, edges=es, sides=16)
+for f in set(bm.faces) - before:
+    nf = next((g for e_ in f.edges for g in e_.link_faces if g is not f), None)
+    if nf is not None:
+        f.material_index = nf.material_index
+    for lp in f.loops:
+        other = next((l2 for l2 in lp.vert.link_loops if l2.face is not f), None)
+        if other is not None and uvl is not None:
+            lp[uvl].uv = other[uvl].uv
+bm.to_mesh(sm)
+bm.free()
+sm.update()
+print(f"pinholes: {len(small)} filled")
+
+# ---- 6. the body's colour, again: layer_body.py gave each body vertex the colour of the nearest shell surface, but
+# where the shell has since been cut (the armpits) that was often the wrong part (a sleeve's colour on the flank).
+# Now each body vertex takes it from the nearest shell surface that moves with the same part of the body: trunk, or
+# that side's arm, leg or hand.
+
+
+def part(nm):
+    b, s = nm.split("_")[0], nm.split("_")[-1]
+    if b in ("upperarm", "lowerarm"):
+        return "arm_" + s
+    if b in ("hand", "thumb", "index", "middle", "ring", "pinky"):
+        return "hand_" + s
+    if b in ("thigh", "calf", "foot", "ball"):
+        return "leg_" + s
+    return "trunk"
+
+
+parts = sorted({part(nm) for nm in names})
+pcol = np.array([parts.index(part(nm)) for nm in names])
+
+
+def part_of(Wm):
+    P = np.zeros((len(Wm), len(parts)))
+    for j in range(len(names)):
+        P[:, pcol[j]] += Wm[:, j]
+    return P.argmax(1)
+
+
+sn2, Xs = weights(shell)
+Xs_full = np.zeros((len(sm.vertices), len(names)))
+Xs_full[:, [names.index(x) for x in sn2]] = Xs
+vpart = part_of(Xs_full)
+sco = np.array([v.co[:] for v in sm.vertices])
+spoly = list(sm.polygons)
+fpart = np.array([np.bincount(vpart[list(p_.vertices)], minlength=len(parts)).argmax() for p_ in spoly])
+images = []
+for m_ in sm.materials:
+    img = None
+    if m_ and m_.use_nodes:
+        bsdf = next((nd for nd in m_.node_tree.nodes if nd.type == "BSDF_PRINCIPLED"), None)
+        if bsdf and bsdf.inputs["Base Color"].links:
+            img = getattr(bsdf.inputs["Base Color"].links[0].from_node, "image", None)
+    if img is not None:
+        px = np.empty(img.size[0] * img.size[1] * 4, np.float32)
+        img.pixels.foreach_get(px)
+        images.append((px.reshape(img.size[1], img.size[0], 4), img.size[0], img.size[1]))
+    else:
+        images.append(None)
+suv = sm.uv_layers[0].data
+trees = {}
+for k in range(len(parts)):
+    fs = np.nonzero(fpart == k)[0]
+    if len(fs):
+        trees[k] = (BVHTree.FromPolygons([Vector(c) for c in sco], [spoly[i].vertices[:] for i in fs]), fs)
+bpart = part_of(Wu_full)
+ca = under.data.color_attributes.get("Col")
+cols = np.empty(len(under.data.vertices) * 4, np.float32)
+ca.data.foreach_get("color_srgb", cols)
+cols = cols.reshape(-1, 4)
+moved = 0
+for i in range(len(B_T)):
+    k = bpart[i]
+    if parts[k].startswith("hand") or k not in trees:
+        continue  # the hands keep theirs (the gloves' colour, from where the gloves were)
+    tree, fs = trees[k]
+    loc, _, ti, _ = tree.find_nearest(Vector(B_T[i]))
+    if loc is None:
+        continue
+    p_ = spoly[fs[ti]]
+    vs, ls = list(p_.vertices), list(p_.loop_indices)
+    a_, b_, c_ = sco[vs[0]], sco[vs[1]], sco[vs[2]]
+    v0, v1, v2 = b_ - a_, c_ - a_, np.array(loc[:]) - a_
+    d00, d01, d11, d20, d21 = v0 @ v0, v0 @ v1, v1 @ v1, v2 @ v0, v2 @ v1
+    den = d00 * d11 - d01 * d01
+    y_ = (d11 * d20 - d01 * d21) / den if abs(den) > 1e-14 else 0
+    z_ = (d00 * d21 - d01 * d20) / den if abs(den) > 1e-14 else 0
+    uv = (1 - y_ - z_) * np.array(suv[ls[0]].uv[:]) + y_ * np.array(suv[ls[1]].uv[:]) + z_ * np.array(suv[ls[2]].uv[:])
+    im = images[p_.material_index]
+    if im is None:
+        continue
+    px, w_, h_ = im
+    cols[i] = px[int(np.clip(uv[1] % 1, 0, 1) * (h_ - 1)), int(np.clip(uv[0] % 1, 0, 1) * (w_ - 1))]
+    moved += 1
+ca.data.foreach_set("color_srgb", cols.ravel())
+print(f"body colour: {moved} vertices from the shell part they move with")
 
 for pb in rig.pose.bones:
     pb.matrix_basis = Matrix.Identity(4)

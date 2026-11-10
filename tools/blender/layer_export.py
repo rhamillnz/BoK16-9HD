@@ -80,10 +80,16 @@ if "--keep-hidden" not in argv:
     spolys = [p.vertices[:] for p in shell.data.polygons]
     upolys = [p.vertices[:] for p in under.data.polygons]
     shown = np.zeros(len(under.data.vertices), bool)
+    # the neck is always kept: a collar or scarf opens and closes as the head turns, and a gap there must show a
+    # neck, not the background (it is a small part of the body)
+    gi = {g.index for g in under.vertex_groups if g.name in ("neck_01", "neck_02")}
+    for v in under.data.vertices:
+        if sum(g.weight for g in v.groups if g.group in gi) > 0.2:
+            shown[v.index] = True
     frames = []
     for t in ad.nla_tracks:
         st = t.strips[0]
-        frames += [(t, f) for f in np.linspace(st.frame_start, st.frame_end, 6)]
+        frames += [(t, f) for f in np.linspace(st.frame_start, st.frame_end, 10)]
     frames.append((None, 0))  # the rest pose last: resetting the pose stops the clips evaluating afterwards
     for t, f in frames:
         ad.action = None
