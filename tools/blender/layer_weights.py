@@ -1,6 +1,6 @@
 """Give a sheet character's shell new skin weights from the body under it (layer_body.py), by weight inpainting.
 
-blender -b <in.blend> -P layer_weights.py -- <out.blend> [--sheet sheet.npz | --arms 69,66] [--dist 0.04] [--angle 35] [--cut-hands 0.01] [--far 0.05]
+blender -b <in.blend> -P layer_weights.py -- <out.blend> [--sheet sheet.npz | --arms 69,66] [--dist 0.04] [--angle 35] [--cut-hands 0.01] [--far 0.05] [--smooth 30]
 
 Robust skin weight transfer (Abdrashitov et al., "Robust Skin Weights Transfer via Weight Inpainting", SIGGRAPH Asia
 2023): copying weights from the nearest body surface goes wrong wherever the shell is not skin-tight (a hand drags the
@@ -283,6 +283,12 @@ for i in range(n):
         off[i] = np.clip((d - FAR) / FAR, 0, 1)
 # from the hips up only: below them, cloth that hangs clear of the seat and thighs still moves with the legs
 off *= np.clip((S_T[:, 2] - rig.data.bones["pelvis"].head_local.z + 0.02) / 0.04, 0, 1)
+# but not a sleeve, however loose: what lies on the body's arm in the sheet's pose (the arm is the nearest part of the
+# body, within 6 cm, fading out by 7) is the arm's, not something carried on the trunk or the back
+arm_all = [j for j, nm in enumerate(names) if nm.split("_")[0] in ("upperarm", "lowerarm")]
+sleeve = (W[:, arm_all].sum(1) > 0.5) * np.clip((0.07 - dist) / 0.01, 0, 1)
+print(f"rigid on the trunk: {int(((off > 0.5) & (sleeve > 0.5)).sum())} vertices are sleeve, left with the arm")
+off *= 1 - sleeve
 keep = np.zeros(len(names), bool)
 keep[trunk] = True
 # what a rule leaves with no weight at all follows the trunk where the body nearest it in the rest pose does (its
@@ -322,6 +328,9 @@ if SHEET or ARMS:
     hair = np.clip((hs0 - 0.3) / 0.4, 0, 1) * (S[:, 2] > neck_z - 0.04)
     behind_hair = behind * hair
     behind *= 1 - hair
+    # nor a sleeve: an elbow hangs behind the line of the back too
+    print(f"behind the back: {int(((behind > 0.5) & (sleeve > 0.5)).sum())} vertices are sleeve, left with the arm")
+    behind *= 1 - sleeve
     # carried as one piece, from the pelvis at the hips to the chest bone at the chest, so it bends with the back
     # and its bottom stays down over what it covered in the sheet (unpainted there)
     z0, z1 = rig.data.bones["pelvis"].head_local.z, rig.data.bones["spine_03"].head_local.z
@@ -424,6 +433,9 @@ print(f"legs off the upper body: {moved} vertices")
 # the arm's share of the weights is one half, and each side follows its own part alone: the sleeve the arm, the side
 # the trunk. Opening the arm shows the body under the seam instead of a sheet stretched from sleeve to hip.
 SEAM = float(opt("--seam", 0.04))
+ARM_OUT = [float(x) for x in opt("--arm-out", "0").split(",")]  # upper arm, forearm radii (metres); off unless given
+ARM_OUT = None if not any(ARM_OUT) else (ARM_OUT * 2)[:2]
+CARVE = float(opt("--carve", 0))  # metres from the arm's line; off unless given
 seam_faces = set()
 if SHEET or ARMS:
     spolys_ = [p_.vertices[:] for p_ in sm.polygons]
@@ -434,10 +446,44 @@ if SHEET or ARMS:
         a = X[:, acols].sum(1) / np.maximum(X.sum(1), 1e-9)
         zc = rig.data.bones[f"upperarm_{side}"].head_local.z - SEAM
         below = np.clip((zc - S[:, 2]) / 0.04, 0, 1) * (S[:, 0] * sx > 0)
+        if ARM_OUT or CARVE:
+            # where the arm lies in the sheet: its bones' line, shoulder to knuckles
+            pbs = rig.pose.bones
+            pts = [np.array(v_[:]) for v_ in (pbs[f"upperarm_{side}"].head, pbs[f"lowerarm_{side}"].head,
+                                              pbs[f"hand_{side}"].head, pbs[f"hand_{side}"].tail)]
+            ds_ = []
+            for p0, p1 in zip(pts, pts[1:]):
+                t_ = np.clip(((S - p0) @ (p1 - p0)) / ((p1 - p0) @ (p1 - p0)), 0, 1)
+                ds_.append((np.linalg.norm(S - (p0 + np.outer(t_, p1 - p0)), axis=1), t_))
+            d_ax = np.minimum.reduce([d_ for d_, _ in ds_])
+            on_upper = ds_[0][0] <= d_ax + 1e-9
+            # clear of the shoulder itself, whose joint is inside the trunk
+            clear = np.where(on_upper, ds_[0][1] > 0.35, True) & (below > 0.5)
+        if ARM_OUT:
+            # nothing further out than a sleeve follows the arm: it is the side of a pack or a pouch the arm lay on
+            r_out = np.where(on_upper, ARM_OUT[0], ARM_OUT[1])
+            hand_x = [j for j, nm in enumerate(names) if nm.split("_")[0] in ("hand", "thumb", "index", "middle", "ring", "pinky")]
+            hand_s = [j for j, nm in enumerate(snames) if nm.split("_")[0] in ("hand", "thumb", "index", "middle", "ring", "pinky")]
+            # (not a glove: the hands are cut off further down, with what is left of them)
+            far_ = (a > 0.5) & (d_ax > r_out) & clear & (X[:, hand_x].sum(1) < 0.3) & (Ws[:, hand_s].sum(1) < 0.3)
+            X[np.ix_(far_, acols)] = 0
+            X = refill(X)
+            a = X[:, acols].sum(1) / np.maximum(X.sum(1), 1e-9)
+            print(f"arm {side}: {int(far_.sum())} vertices too far out to be sleeve given back to the trunk")
         for k, f in enumerate(spolys_):
             af = a[list(f)]
             if af.min() < 0.5 < af.max() and below[list(f)].min() > 0.5:
                 seam_faces.add(k)
+        if CARVE:
+            # and the trunk's surface inside the arm's own channel is the crater the fused arm left (torn flank, scraps
+            # of sleeve): it goes, and the body under it shows instead. Not a cloak lying over the arm.
+            cv = (a <= 0.5) & (d_ax < CARVE) & clear & (dist < (float(CAPE) if CAPE is not None else np.inf))
+            nc = 0
+            for k, f in enumerate(spolys_):
+                if cv[list(f)].all():
+                    seam_faces.add(k)
+                    nc += 1
+            print(f"arm {side}: {nc} faces of the trunk carved out of the arm's channel")
         others = np.ones(len(names), bool)
         others[acols] = False
         arm_side = (a > 0.5)[:, None]
@@ -473,6 +519,51 @@ if NS:
         np.add.at(acc, e[:, 1], X[e[:, 0]])
         X = np.where((neck & (deg_ > 0))[:, None], acc / np.maximum(deg_, 1)[:, None], X)
     print(f"neck: {int(neck.sum())} vertices smoothed")
+# ---- 2b. smooth the weights along the surface. The rules above go by each vertex's own distance from the body or the
+# bones, and a generated surface is wrinkled: on a cloak, neighbours a centimetre apart land on different sides of a
+# rule, follow different bones, and the cloth tears into shards as soon as an arm or a leg moves. --smooth passes of
+# averaging with the neighbours (half way each pass; 30 passes reach about 9 cm) make every part of the cloth move
+# with its surroundings. The cuts stay: no edge of a cut face carries weight across, and the head keeps its own.
+SMOOTH = int(opt("--smooth", 30))
+if SMOOTH:
+    ng = int(inv_.max()) + 1  # vertices that coincide (UV seams) are one
+    fe = set()
+    for k, f in enumerate(spolys):
+        if k in seam_faces:
+            continue
+        for a_, b_ in zip(f, f[1:] + f[:1]):
+            ga, gb = int(inv_[a_]), int(inv_[b_])
+            if ga != gb:
+                fe.add((min(ga, gb), max(ga, gb)))
+    ge = np.array(sorted(fe))
+    cnt = np.bincount(inv_, minlength=ng)[:, None]
+    G = np.zeros((ng, X.shape[1]))
+    np.add.at(G, inv_, X / np.maximum(X.sum(1, keepdims=True), 1e-9))
+    G /= cnt
+    gdeg = np.bincount(ge.ravel(), minlength=ng).astype(float)
+    hold = (G[:, [names.index(x) for x in ("Head",) if x in names]].sum(1) > 0.95) | (gdeg == 0)
+    G0 = G.copy()
+    for _ in range(SMOOTH):
+        acc = np.zeros_like(G)
+        np.add.at(acc, ge[:, 0], G[ge[:, 1]])
+        np.add.at(acc, ge[:, 1], G[ge[:, 0]])
+        G = np.where(hold[:, None], G, 0.5 * G + 0.5 * acc / np.maximum(gdeg, 1)[:, None])
+    X = G[inv_]
+    print(f"smoothed: {SMOOTH} passes, mean change {np.abs(G - G0).sum(1).mean():.3f}")
+if os.environ.get("LW_DEBUG") and (SHEET or ARMS):
+    for side in "lr":
+        acols = [j for j, nm in enumerate(names) if nm.endswith("_" + side) and nm.split("_")[0] in
+                 ("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky")]
+        a = X[:, acols].sum(1) / np.maximum(X.sum(1), 1e-9)
+        cr = [k for k, f in enumerate(spolys_) if a[list(f)].min() < 0.5 < a[list(f)].max() and k not in seam_faces]
+        zc = rig.data.bones[f"upperarm_{side}"].head_local.z
+        zs_ = np.array([S[list(spolys_[k]), 2].mean() for k in cr])
+        xs_ = np.array([S[list(spolys_[k]), 0].mean() for k in cr])
+        print(f"DBG {side}: {len(cr)} faces cross the arm line uncut; sheet z-zc pct "
+              f"{np.percentile(zs_ - zc, [5, 25, 50, 75, 95]).round(3)}; x pct {np.percentile(xs_, [5, 50, 95]).round(3)}")
+        np.save(os.environ["LW_DEBUG"] + f"_{side}.npy", np.array(sorted({v for k in cr for v in spolys_[k]})))
+    np.savez(os.environ["LW_DEBUG"] + "_v.npz", S=S, S_T=S_T, dist=dist, good=good, off=off, behind=behind,
+             Warm=W[:, arm_all].sum(1), Xarm=X[:, arm_all].sum(1), d_T=d_T, agree=agree)
 order = np.argsort(-X, 1)[:, 4:]
 np.put_along_axis(X, order, 0, 1)
 X /= np.maximum(X.sum(1, keepdims=True), 1e-8)
