@@ -16,10 +16,19 @@ export type FollowStep = { kind: 'steer'; heading: number } | { kind: 'fork' } |
 /** Heading units (256 a circle) between the directions probed, and the widest turn looked at either side. */
 const PROBE_STEP = 4;
 const PROBE_SPAN = 60;
-/** How far along each probe the road is sampled, and how far it must run to count as a way on. */
+/** How far along each probe the road is sampled, and how far it is looked along. */
 const SAMPLE = 100;
-const REACH = 1200;
-const MIN_RUN = 700;
+const REACH = 2500;
+/**
+ * A way on must run at least this far. Longer than the diagonal across a road (roads are 800 wide, so about
+ * 1130): a shorter run is only the far side of the road the party stands on.
+ */
+const MIN_RUN = 1300;
+/**
+ * A branch of a fork must run this far. At a bend the road's outer corner still shows as a short way straight
+ * on; it is a dead end, not a branch, and without this every bend stopped the party as a fork.
+ */
+const BRANCH_RUN = 2400;
 /** Width checked either side to count as standing in the middle of the road. */
 const CENTRE_HALF_WIDTH = 120;
 
@@ -44,22 +53,47 @@ export function onRoadCentre(mask: RoadMask, x: number, y: number, heading: numb
   );
 }
 
+interface Way {
+  /** Middle of the way, as an offset from the heading probed around (heading units). */
+  offset: number;
+  /** The furthest the road runs along any direction of the way. */
+  depth: number;
+}
+
 /**
  * The ways on from (x, y) roughly ahead: runs of neighbouring probe directions where the road goes on at least
- * MIN_RUN, each as the middle of its run (offsets from `heading`, heading units).
+ * MIN_RUN, each with the middle of its run and how far the road goes along it.
  */
-export function waysOn(mask: RoadMask, x: number, y: number, heading: number): number[] {
-  const ways: number[] = [];
+function findWays(mask: RoadMask, x: number, y: number, heading: number): Way[] {
+  const ways: Way[] = [];
   let start: number | undefined;
+  let depth = 0;
   for (let o = -PROBE_SPAN; o <= PROBE_SPAN + PROBE_STEP; o += PROBE_STEP) {
-    const open = o <= PROBE_SPAN && roadRun(mask, x, y, heading + o) >= MIN_RUN;
-    if (open && start === undefined) start = o;
+    const run = o <= PROBE_SPAN ? roadRun(mask, x, y, heading + o) : 0;
+    const open = run >= MIN_RUN;
+    if (open && start === undefined) {
+      start = o;
+      depth = 0;
+    }
+    if (open) depth = Math.max(depth, run);
     if (!open && start !== undefined) {
-      ways.push((start + o - PROBE_STEP) / 2);
+      ways.push({ offset: (start + o - PROBE_STEP) / 2, depth });
       start = undefined;
     }
   }
   return ways;
+}
+
+/**
+ * The ways the party can take from (x, y), as offsets from `heading`. Only ways that go on a good distance
+ * (BRANCH_RUN) count as the branches of a fork, so the dead end at the outside of a bend is not taken for one.
+ */
+export function waysOn(mask: RoadMask, x: number, y: number, heading: number): number[] {
+  const ways = findWays(mask, x, y, heading);
+  const branches = ways.filter((w) => w.depth >= BRANCH_RUN);
+  if (branches.length > 0) return branches.map((w) => w.offset);
+  // Only short ways (the road turns or ends close ahead): they are one way on, not a choice.
+  return ways.length > 0 ? [ways.reduce((a, b) => (Math.abs(b.offset) < Math.abs(a.offset) ? b : a)).offset] : [];
 }
 
 /**

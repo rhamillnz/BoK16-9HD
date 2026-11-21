@@ -97,3 +97,30 @@ export const ALL_CUTSCENES: readonly { ads: string; ttm: string; chapter: number
  * (sceneHash). Upscaling finished frames keeps moving pieces matched to the picture they are drawn on.
  */
 export const cutsceneFrameUrl = (hash: string): string => `/art/cutscene-frames-4x/${hash}.png`;
+
+/**
+ * Cutscene frames replaced with the remake's own characters (public/cutscenes/<hash>.png).
+ * `?cutscenes=original` switches them off.
+ */
+export const REMAKE_CUTSCENE_FRAMES: ReadonlySet<string> = new Set([
+  '18f3df55',
+  'd687d481',
+  '81713e6f',
+  '641eadb5',
+  'c6a380f1',
+  'c0ac9fbe',
+  'f7a74f9c',
+  'ef09b9b1',
+  'd248604f',
+  'ba432c14',
+  '839e1ce2',
+  '374fce90',
+  'c7ccd474',
+]);
+
+/** Whether the remake's redrawn cutscene frames are wanted (`?cutscenes=original` switches back to the originals). */
+export function remakeCutscenesEnabled(search = globalThis.location?.search ?? ''): boolean {
+  return new URLSearchParams(search).get('cutscenes') !== 'original';
+}
+
+export const remakeCutsceneUrl = (hash: string): string => `/cutscenes/${hash}.png`;

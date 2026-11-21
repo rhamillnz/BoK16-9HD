@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { TtmFrame } from '../formats/ttm';
-import { ALL_CUTSCENES, cutsceneFrameUrl, hdScreenName, hdSpriteName, hdUrl, hdUses } from './cutsceneHd';
+import {
+  ALL_CUTSCENES,
+  REMAKE_CUTSCENE_FRAMES,
+  cutsceneFrameUrl,
+  hdScreenName,
+  hdSpriteName,
+  hdUrl,
+  hdUses,
+  remakeCutsceneUrl,
+  remakeCutscenesEnabled,
+} from './cutsceneHd';
 
 const frame = (ops: TtmFrame['ops']): TtmFrame => ({ ops }) as unknown as TtmFrame;
 
@@ -46,5 +56,10 @@ describe('cutscene frame list', () => {
     expect(names).toContain('INTRO.TTM');
     expect(names).toContain('C93.TTM');
     expect(cutsceneFrameUrl('0123abcd')).toBe('/art/cutscene-frames-4x/0123abcd.png');
+    expect(remakeCutsceneUrl('18f3df55')).toBe('/cutscenes/18f3df55.png');
+    expect(REMAKE_CUTSCENE_FRAMES.has('18f3df55')).toBe(true);
+    expect(REMAKE_CUTSCENE_FRAMES.has('054b0c6d')).toBe(false);
+    expect(remakeCutscenesEnabled('')).toBe(true);
+    expect(remakeCutscenesEnabled('?cutscenes=original')).toBe(false);
   });
 });

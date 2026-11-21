@@ -41,6 +41,39 @@ interface Figure {
   gone: boolean;
   /** Plays a named character's idle animation. */
   mixer?: THREE.AnimationMixer;
+  idle?: THREE.AnimationAction;
+  walk?: THREE.AnimationAction;
+  /** Where the figure is walking to (BaK units) after its dialogue fired; cleared on arrival. */
+  goal?: { x: number; y: number };
+}
+
+/** A figure whose dialogue fired walks to this far in front of the party (BaK units)... */
+export const NPC_APPROACH_STOP = 550;
+/** ...starting from no further away than this, so it arrives while its first lines are still up... */
+export const NPC_APPROACH_START = 5000;
+/** ...at this speed (BaK units a second). */
+export const NPC_APPROACH_SPEED = 2000;
+
+/**
+ * Where a figure standing at (`fx`, `fy`) walks from and to when its dialogue fires with the party at
+ * (`px`, `py`) facing `heading8` (0 = north, counter-clockwise, 256 to the turn): to a spot just in front of
+ * the party, from where it stood or, when that is far off, from `NPC_APPROACH_START` away on the same line.
+ */
+export function npcApproach(
+  fx: number,
+  fy: number,
+  px: number,
+  py: number,
+  heading8: number,
+): { from: { x: number; y: number }; to: { x: number; y: number } } {
+  const a = (heading8 * Math.PI * 2) / 256;
+  const to = { x: px - Math.sin(a) * NPC_APPROACH_STOP, y: py + Math.cos(a) * NPC_APPROACH_STOP };
+  const dx = fx - to.x;
+  const dy = fy - to.y;
+  const d = Math.hypot(dx, dy);
+  if (d <= NPC_APPROACH_START) return { from: { x: fx, y: fy }, to };
+  const k = NPC_APPROACH_START / d;
+  return { from: { x: to.x + dx * k, y: to.y + dy * k }, to };
 }
 
 /**
@@ -158,6 +191,7 @@ export class NpcFigures {
           });
           const mixer = new THREE.AnimationMixer(object);
           const idle = gltf.animations.find((c) => c.name === 'idle');
+          const walk = gltf.animations.find((c) => c.name === 'walk');
           if (idle) mixer.clipAction(idle).play();
           mixer.update(((npc.actor * 0.37) % 1) * (idle?.duration ?? 1));
           const at = npcPlacement(npc.encounter, roadPoints);
@@ -173,6 +207,8 @@ export class NpcFigures {
             lingering: false,
             gone: false,
             mixer,
+            idle: idle && mixer.clipAction(idle),
+            walk: walk && mixer.clipAction(walk),
           });
           continue;
         }
@@ -206,6 +242,24 @@ export class NpcFigures {
     }
   }
 
+  /**
+   * The dialogue of `encounter` has just fired with the party at (`partyX`, `partyY`) facing `heading8`: its
+   * figure comes over to stand in front of the party, wherever on the trigger line the party crossed it.
+   */
+  approach(encounter: PlacedEncounter, partyX: number, partyY: number, heading8: number): void {
+    const f = this.figures.find((x) => x.encounter === encounter && !x.gone);
+    if (!f) return;
+    const { from, to } = npcApproach(f.x, f.y, partyX, partyY, heading8);
+    f.x = from.x;
+    f.y = from.y;
+    f.goal = to;
+    f.lingering = true;
+    if (f.walk && f.idle) {
+      f.idle.stop();
+      f.walk.reset().play();
+    }
+  }
+
   /** Call every frame with the zone's encounter runner (a new one means a new zone or chapter). */
   update(
     runner: EncounterRunner,
@@ -224,12 +278,37 @@ export class NpcFigures {
     this.lastTime = now;
     for (const f of this.figures) {
       if (f.gone) continue;
+      let walking = false;
+      if (f.goal) {
+        // Walking over to the party: a step towards the goal, feet on the ground.
+        const gx = f.goal.x - f.x;
+        const gy = f.goal.y - f.y;
+        const left = Math.hypot(gx, gy);
+        const step = NPC_APPROACH_SPEED * dt;
+        if (left <= step) {
+          f.x = f.goal.x;
+          f.y = f.goal.y;
+          f.goal = undefined;
+          if (f.walk && f.idle) {
+            f.walk.stop();
+            f.idle.reset().play();
+          }
+        } else {
+          f.x += (gx / left) * step;
+          f.y += (gy / left) * step;
+          walking = true;
+          f.object.rotation.y = Math.atan2(gx, -gy);
+        }
+        // Models without a walk clip bob along instead of gliding.
+        const bob = walking && !f.walk ? Math.abs(Math.sin(now * 9)) * 0.05 : 0;
+        f.object.position.set(f.x / WORLD_SCALE, getHeight(f.x, f.y) / WORLD_SCALE + bob, -f.y / WORLD_SCALE);
+      }
       const dx = partyX - f.x;
       const dy = partyY - f.y;
       const dist = Math.hypot(dx, dy);
       const pending = runner.isPending(f.encounter);
       if (!pending && f.object.visible) f.lingering = true;
-      if (f.lingering && dist > NPC_LINGER_DISTANCE) {
+      if (f.lingering && !f.goal && dist > NPC_LINGER_DISTANCE) {
         f.gone = true;
         f.object.visible = false;
         continue;
@@ -237,7 +316,7 @@ export class NpcFigures {
       f.object.visible = (pending || f.lingering) && dist < NPC_SHOW_DISTANCE;
       // The models face +Z (south); turn towards the party, in render space z = -y.
       if (f.object.visible) {
-        f.object.rotation.y = Math.atan2(dx, -dy);
+        if (!walking) f.object.rotation.y = Math.atan2(dx, -dy);
         f.mixer?.update(dt);
       }
     }

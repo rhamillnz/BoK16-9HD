@@ -1,5 +1,12 @@
 import { parseDDX, type DialogFile } from '../formats/ddx';
-import { cutsceneFrameUrl, hdArtWanted, type HdPicture } from './cutsceneHd';
+import {
+  REMAKE_CUTSCENE_FRAMES,
+  cutsceneFrameUrl,
+  hdArtWanted,
+  remakeCutsceneUrl,
+  remakeCutscenesEnabled,
+  type HdPicture,
+} from './cutsceneHd';
 import type { HdFrames } from './cutscene';
 import { creditPages, type CreditRow } from './creditPages';
 import { parseCredits } from '../formats/credits';
@@ -283,16 +290,23 @@ async function loadHdPictures(hashes: readonly string[]): Promise<HdFrames> {
   const ready = new Map<string, HdPicture>();
   const pending = new Map<string, Promise<void>>();
   const missing = new Set<string>();
+  const useRemake = remakeCutscenesEnabled();
+  const decodePicture = (src: string): Promise<HTMLImageElement> => {
+    const img = new Image();
+    img.src = src;
+    return img.decode().then(() => img);
+  };
   const fetchFrame = (hash: string): Promise<void> => {
     if (ready.has(hash) || missing.has(hash)) return Promise.resolve();
     let p = pending.get(hash);
     if (!p) {
-      const img = new Image();
-      img.src = cutsceneFrameUrl(hash);
-      p = img
-        .decode()
+      const load =
+        useRemake && REMAKE_CUTSCENE_FRAMES.has(hash)
+          ? decodePicture(remakeCutsceneUrl(hash)).catch(() => decodePicture(cutsceneFrameUrl(hash)))
+          : decodePicture(cutsceneFrameUrl(hash));
+      p = load
         .then(
-          () => {
+          (img) => {
             ready.set(hash, img);
             while (ready.size > HD_KEEP) ready.delete(ready.keys().next().value!);
           },

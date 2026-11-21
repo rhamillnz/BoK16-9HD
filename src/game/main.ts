@@ -25,6 +25,7 @@ import { SONG_TITLE, songFromSoundIndex, SOUND_INDEX_BASE } from '../audio/songs
 import { installSfx } from '../audio/sfxWiring';
 import { portraitCanvases } from '../ui/partyBar';
 import { speakerPortraitLoader } from '../ui/speakerPortraits';
+import { actorCharacter, loadPartyPortraits, withPartyHeads } from '../ui/partyPortraits';
 import { clothingColors } from './npcLook';
 import { roadEdgePoints } from '../render/grassGround';
 import { Weather } from '../render/weather';
@@ -151,6 +152,9 @@ const chapterStart = {
 const startZone = num('zone', chapterStart.zone);
 // The title screen's art behind the loading bar while the world is built.
 const titleArt = loadTitleArt(archive);
+// The party's own portraits (public/portraits/) stand in for the original's heads and dialogue busts.
+const ownPortraits = await loadPartyPortraits();
+titleArt.heads = withPartyHeads(titleArt.heads, ownPortraits.heads);
 loading.logo = titleArt.logo;
 try {
   const titleFont = parseFNT(archive.get('GAME.FNT'));
@@ -273,14 +277,18 @@ window.addEventListener('keydown', (e) => {
   party.sprint = party.sprint > 1 ? 1 : SPRINT;
 });
 
+const originalSpeakerPortrait = speakerPortraitLoader(archive);
 // HUD screens: I inventory, C character sheet, Esc closes; movement is ignored while one is open.
 const screens = mountHud(document.body, {
   font: parseFNT(archive.get('GAME.FNT')),
   save,
   items: parseObjInfo(archive.get('OBJINFO.DAT')).items,
   icons: loadItemIcons(archive),
-  portraits: portraitCanvases(parseBMX(archive.get('HEADS.BMX')), parsePalette(archive.get('OPTIONS.PAL'))),
-  speakerPortrait: speakerPortraitLoader(archive),
+  portraits: withPartyHeads(
+    portraitCanvases(parseBMX(archive.get('HEADS.BMX')), parsePalette(archive.get('OPTIONS.PAL'))),
+    ownPortraits.heads,
+  ),
+  speakerPortrait: (actor) => ownPortraits.talk[actorCharacter(actor) ?? -1] ?? originalSpeakerPortrait(actor),
 });
 
 screens.setMap(
@@ -550,6 +558,8 @@ const makeEncounters = async (zoneNumber: number, tiles: readonly (readonly [num
       zone: (e) => void travelTo(e.transition),
       town: (e) => void enterTown(e.encounter, e.town),
       blocked: () => party.setPosition(prevX, prevY),
+      // Whoever speaks at this encounter walks over to the party, however far along the trigger line it crossed.
+      started: (ev) => npcFigures.approach(ev.encounter, party.x, party.y, party.heading8),
       finished: (ev, cancelled) => {
         applyDialog(ev.session, ev.transition, cancelled);
         if (!ev.town) return;

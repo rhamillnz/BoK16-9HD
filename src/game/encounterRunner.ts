@@ -48,6 +48,33 @@ export function parseDefDialog(bytes: Uint8Array): number[] {
 }
 
 /**
+ * DEF_ENAB.DAT and DEF_DISA.DAT: u32 count, then count records of 8 bytes (3 unknown bytes, u8 percent chance,
+ * u16 event flag, u16 unknown). An enable encounter sets the flag, a disable encounter clears it.
+ */
+export const DEF_EVENT_FLAG_RECORD_SIZE = 8;
+
+export interface EventFlagDef {
+  /** Percent chance the flag changes when the party walks in (100 in every record of the original). */
+  chance: number;
+  /** Event flag (0 = none). */
+  flag: number;
+}
+
+export function parseDefEventFlags(bytes: Uint8Array): EventFlagDef[] {
+  const r = new Reader(bytes);
+  const count = Math.min(r.u32(), Math.floor((bytes.length - 4) / DEF_EVENT_FLAG_RECORD_SIZE));
+  const out: EventFlagDef[] = [];
+  for (let i = 0; i < count; i++) {
+    r.skip(3);
+    const chance = r.u8();
+    const flag = r.u16();
+    r.skip(2);
+    out.push({ chance, flag });
+  }
+  return out;
+}
+
+/**
  * KEYWORD.DAT: u16 length, then u16 string offsets up to file offset 0x2b8, then NUL-terminated
  * strings. Indices below 0xAC are conversation topics (the event pointer); 0x100+ are query labels.
  */
@@ -559,6 +586,9 @@ export interface EncounterRunnerOptions {
   /** DEF_TOWN.DAT and DEF_BKGR.DAT entries by table index. */
   defTown?: readonly TownEntry[];
   defBackground?: readonly TownEntry[];
+  /** DEF_ENAB.DAT and DEF_DISA.DAT entries by table index. */
+  defEnable?: readonly EventFlagDef[];
+  defDisable?: readonly EventFlagDef[];
   keywords?: readonly string[];
   env?: DialogEnv;
 }
@@ -675,6 +705,7 @@ export class EncounterRunner {
     const rec: EncounterRecord = e.record;
     if (rec.typeId === EncounterType.Zone) return this.fireZone(e);
     if (rec.typeId === EncounterType.Town || rec.typeId === EncounterType.Background) return this.fireTown(e);
+    if (rec.typeId === EncounterType.Enable || rec.typeId === EncounterType.Disable) return this.fireEventFlag(e);
     const isBlock = rec.typeId === EncounterType.Block;
     if (rec.typeId !== EncounterType.Dialog && !isBlock) return { type: 'other', encounter: e };
     const key = (isBlock ? this.o.defBloc : this.o.defDial)?.[rec.tableIndex];
@@ -684,6 +715,21 @@ export class EncounterRunner {
     const session = new DialogSession(this.o.store, this.world, this.o.keywords ?? [], this.o.env ?? {});
     session.start(key);
     return { type: 'dialog', encounter: e, session, blocks: isBlock };
+  }
+
+  /**
+   * An enable or disable encounter: walking in sets or clears its event flag (which other encounters require or
+   * are inhibited by). Nothing is shown, so there is no event unless the table entry is missing.
+   */
+  private fireEventFlag(e: PlacedEncounter): EncounterEvent | undefined {
+    const enable = e.record.typeId === EncounterType.Enable;
+    const def = (enable ? this.o.defEnable : this.o.defDisable)?.[e.record.tableIndex];
+    if (!def) return { type: 'other', encounter: e };
+    const random = this.o.env?.random ?? ((n: number) => Math.floor(Math.random() * n));
+    if (def.chance < 100 && random(100) >= def.chance) return undefined;
+    if (def.flag !== 0) this.world = setFlag(this.world, def.flag, enable);
+    this.markPostEncounter(e, false);
+    return undefined;
   }
 
   private fireTown(e: PlacedEncounter): EncounterEvent {

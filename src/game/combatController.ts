@@ -131,6 +131,8 @@ export interface CombatHost {
   /** The WebGPU canvas; clicks on it pick grid cells. */
   canvas: HTMLElement;
   getHeight: (x: number, y: number) => number;
+  /** The fighters after every action of the fight (so the party's bars and characters can follow it). */
+  onFighters?: (fighters: readonly Fighter[]) => void;
 }
 
 export interface CombatLaunch {
@@ -321,6 +323,7 @@ export class CombatController {
       for (const line of this.rewards.lines) this.panel.note(line);
     }
     if (withLog) {
+      this.host.onFighters?.(s.fighters);
       playBattleSounds(s.events, s.fighters);
       s.events = [];
     }

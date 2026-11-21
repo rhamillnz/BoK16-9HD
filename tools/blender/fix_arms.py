@@ -48,7 +48,9 @@ HAND_REACH = float(opt("--hand-reach", REACH + 0.03))  # and from the hand and f
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=os.path.abspath(in_glb))
 rig = next(o for o in bpy.data.objects if o.type == "ARMATURE")
-body = bpy.data.objects["body"]
+body = bpy.data.objects.get("body") or max(
+    (o for o in bpy.data.objects if o.type == "MESH" and o.name.startswith("body")), key=lambda o: len(o.data.vertices))
+body.name = "body"
 weapon = bpy.data.objects.get("weapon")
 for t in rig.animation_data.nla_tracks:
     t.mute = True
@@ -118,9 +120,12 @@ def depth(p):
     return min(d, 0.035 * u) - 2 * max(d - 0.07 * u, 0)
 
 
-def aim(start, length, ts, sx):
+DOWN = [int(v) for v in opt("--down-range", "30,90").split(",")]  # upper-arm search, degrees below horizontal
+
+
+def aim(start, length, ts, sx, down=(30, 90)):
     best = (-1e9, None)
-    for a in range(30, 90, 2):
+    for a in range(down[0], down[1], 2):
         for b in range(-30, 31, 3):
             ar, br = math.radians(a), math.radians(b)
             d = np.array([sx * math.cos(ar) * math.cos(br), math.sin(br), -math.sin(ar) * math.cos(br)])
@@ -134,7 +139,8 @@ for side in "lr":
     sx = 1 if side == "l" else -1
     up, lo = rig.pose.bones[f"upperarm_{side}"], rig.pose.bones[f"lowerarm_{side}"]
     sh = np.array(up.head[:])
-    _, d1, a1, b1 = aim(sh, up.length, np.linspace(0.2, 1.0, 9), sx)
+    # --down-range keeps the upper arm off a sword or scabbard hanging straight down beside it (the new Gorath)
+    _, d1, a1, b1 = aim(sh, up.length, np.linspace(0.2, 1.0, 9), sx, DOWN)
     R = Vector((up.tail - up.head)).normalized().rotation_difference(Vector(d1)).to_matrix().to_4x4()
     up.matrix = Matrix.Translation(Vector(sh)) @ R @ Matrix.Translation(-Vector(sh)) @ up.matrix
     bpy.context.view_layer.update()

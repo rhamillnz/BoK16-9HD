@@ -102,6 +102,9 @@ export class CombatEncounters {
       camera: d.camera,
       canvas: d.canvas,
       getHeight: d.surface ?? d.getHeight,
+      // The party's Health and Stamina follow the fight blow by blow: the bars show it, and the pack opened on
+      // a fighter's turn sees (and hands back) the wounded character, not the one who walked into the fight.
+      onFighters: (fighters) => d.setParty(applyBattleToParty(d.getParty(), fighters)),
     });
   }
 

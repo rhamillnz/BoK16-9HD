@@ -14,6 +14,7 @@ import {
   QUERY_YES,
   applySetFlag,
   parseDefDialog,
+  parseDefEventFlags,
   parseKeywords,
   runDialogSession,
   uniqueEncounterFlag,
@@ -766,6 +767,59 @@ describe('EncounterRunner', () => {
     const ev = r.update(...at(2, 2));
     expect(ev.map((e) => e.type)).toEqual(['other']);
     expect(getFlag(r.world, 0x600)).toBe(false);
+  });
+
+  describe('enable and disable encounters', () => {
+    const defs = { defEnable: [{ chance: 100, flag: 0x700 }], defDisable: [{ chance: 100, flag: 0x700 }] };
+
+    it('reads DEF_ENAB records of 8 bytes', () => {
+      const bytes = Uint8Array.from([1, 0, 0, 0, 1, 0x26, 0, 0x64, 0x2b, 0xdb, 0, 0]);
+      expect(parseDefEventFlags(bytes)).toEqual([{ chance: 100, flag: 0xdb2b }]);
+    });
+
+    it('sets the flag on enable, silently, and switches on the encounter that needs it', () => {
+      const r = runnerFor(
+        [
+          { l: 5, t: 5, r: 5, b: 5, typeId: EncounterType.Enable },
+          { ...dialogAt, required: 0x700 },
+        ],
+        world(),
+        0,
+        0,
+        defs,
+      );
+      expect(r.update(...at(2, 2))).toEqual([]);
+      expect(r.update(...at(5, 5))).toEqual([]);
+      expect(getFlag(r.world, 0x700)).toBe(true);
+      expect(r.update(...at(2, 2))).toHaveLength(1);
+    });
+
+    it('clears the flag on disable and sets the completion flag', () => {
+      const r = runnerFor(
+        [{ ...dialogAt, typeId: EncounterType.Disable, completion: 0x600 }],
+        setFlag(world(), 0x700, true),
+        0,
+        0,
+        defs,
+      );
+      expect(r.update(...at(2, 2))).toEqual([]);
+      expect(getFlag(r.world, 0x700)).toBe(false);
+      expect(getFlag(r.world, 0x600)).toBe(true);
+    });
+
+    it('leaves the flag alone when the chance roll fails', () => {
+      const r = runnerFor([{ ...dialogAt, typeId: EncounterType.Enable }], world(), 0, 0, {
+        defEnable: [{ chance: 40, flag: 0x700 }],
+        env: { random: () => 99 },
+      });
+      r.update(...at(2, 2));
+      expect(getFlag(r.world, 0x700)).toBe(false);
+    });
+
+    it('reports one without a table entry as other', () => {
+      const r = runnerFor([{ ...dialogAt, typeId: EncounterType.Enable }]);
+      expect(r.update(...at(2, 2)).map((e) => e.type)).toEqual(['other']);
+    });
   });
 
   it('reports a dialog whose table index has no definition as other', () => {

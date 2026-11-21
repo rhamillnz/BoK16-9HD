@@ -727,6 +727,10 @@ DIFF = implemented differently; NO = missing.
 | Enemy AI (reckless, cautious, morale) | YES | morale from the save's retreat factor (0-9, x7%), +30% once the leader is down; cautious rest when spent |
 | Enhancements and resistances | YES | maths done; monster resistances from the original table (docs/formats/combat-audit.md); poisoned blades poison; hit effects (green flash, red sparks, blue sparkle, white/blue glow) |
 | Racial weapon penalty | PARTIAL | party treated as race-less |
+| Party bars and pack follow the fight | YES | Health, Stamina and poison are written to the characters after every action (`applyBattleToParty`), not only at the end (fixed 2026-11-17: the bars stood still and opening the pack reset the fighter to its pre-fight values) |
+| Magical trap fields (pillars, blasters) | NO | the 410 `trap` map encounters (DEF_TRAP.DAT, same layout as DEF_COMB.DAT) are parsed but never run; walking in does nothing, so their completion flags (e.g. 7444 in zone 1, which the "This took some time for them to assemble" dialogue needs) are never set |
+| Enable / disable map encounters | YES | DEF_ENAB.DAT / DEF_DISA.DAT set or clear an event flag when walked into (`fireEventFlag`, encounterRunner.ts; added 2026-11-17) |
+| Dialogue trigger areas | YES | the original's rectangles, often a one-cell line right across a valley (Squire Phillip: 26 cells wide), so a meeting fires well off the road, as in the original |
 | Keys, picks, best picker, disarm | YES | `game/locks.ts`, `containerControls.ts` |
 | Scent of Sarig detects traps | YES | only Scent of Sarig warns of a trapped chest |
 | Drop items in bags | YES | inventory D drops into a bag on the ground (a sack in the world, saved); bags in the open are probably emptied after an hour away |

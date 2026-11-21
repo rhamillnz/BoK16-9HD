@@ -7,6 +7,7 @@ import {
   DialogStore,
   EncounterRunner,
   parseDefDialog,
+  parseDefEventFlags,
   parseKeywords,
   runDialogSession,
   type DialogEnv,
@@ -30,6 +31,8 @@ export function encounterResourceNames(zone: number, tiles: readonly (readonly [
     'DEF_ZONE.DAT',
     'DEF_TOWN.DAT',
     'DEF_BKGR.DAT',
+    'DEF_ENAB.DAT',
+    'DEF_DISA.DAT',
     'TELEPORT.DAT',
     'KEYWORD.DAT',
     ...Array.from({ length: DIALOG_FILE_COUNT }, (_, n) => dialogFileName(n)),
@@ -93,6 +96,8 @@ export function loadEncounterRunner(opts: {
     defZone: read('DEF_ZONE.DAT') ? parseZoneTransitions(read('DEF_ZONE.DAT')!) : [],
     defTown: read('DEF_TOWN.DAT') ? parseTownTable(read('DEF_TOWN.DAT')!) : [],
     defBackground: read('DEF_BKGR.DAT') ? parseTownTable(read('DEF_BKGR.DAT')!) : [],
+    defEnable: read('DEF_ENAB.DAT') ? parseDefEventFlags(read('DEF_ENAB.DAT')!) : [],
+    defDisable: read('DEF_DISA.DAT') ? parseDefEventFlags(read('DEF_DISA.DAT')!) : [],
     keywords: keywords ? parseKeywords(keywords) : [],
     env: opts.env,
   });
@@ -107,6 +112,8 @@ export interface EncounterHooks {
   town?: (e: Extract<EncounterEvent, { type: 'town' }>) => void;
   /** A block encounter fired: undo the party's last step. */
   blocked?: () => void;
+  /** An encounter's dialogue is about to open. */
+  started?: (e: Extract<EncounterEvent, { type: 'dialog' }>) => void;
   /** A dialogue ended; effects the runner could not apply are on the session. */
   finished?: (e: Extract<EncounterEvent, { type: 'dialog' }>, cancelled: boolean) => void;
 }
@@ -148,6 +155,7 @@ export class EncounterDriver {
     }
     this.active = true;
     if (ev.blocks) this.hooks.blocked?.();
+    this.hooks.started?.(ev);
     runDialogSession(ev.session, this.show, (cancelled) => {
       this.runner.finish(ev.session);
       this.hooks.finished?.(ev, cancelled);

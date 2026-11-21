@@ -96,9 +96,13 @@ export function buildFighters(input: SetupInput): Fighter[] {
   return fighters;
 }
 
+/** Poisoned condition (percent) a character leaves a fight with after a poisoned blow (our number, **unverified**). */
+export const COMBAT_POISON = 10;
+
 /**
- * Writes the fight's wounds back to the party: current Health and Stamina, and Near Death for
- * anyone who fell (BaKGL's death clean-up sets that condition).
+ * Writes the fight's wounds back to the party: current Health and Stamina, Near Death for anyone who fell
+ * (BaKGL's death clean-up sets that condition) and Poisoned for anyone a poisoned blade struck. Also run after
+ * every action of a fight, so the party bar and the pack see the fighters as they are.
  */
 export function applyBattleToParty(party: PartyState, fighters: readonly Fighter[]): PartyState {
   let next = party;
@@ -112,7 +116,12 @@ export function applyBattleToParty(party: PartyState, fighters: readonly Fighter
         health: { ...c.skills.health, trueSkill: f.health },
         stamina: { ...c.skills.stamina, trueSkill: f.stamina },
       },
-      conditions: isDead(f) ? { ...c.conditions, nearDeath: 100 } : c.conditions,
+      conditions: {
+        ...c.conditions,
+        ...(isDead(f) && { nearDeath: 100 }),
+        // Poisoned by a blade in the fight: the condition stays with the character afterwards.
+        ...(f.poisoned && c.conditions.poisoned <= 0 && { poisoned: COMBAT_POISON }),
+      },
     }));
   }
   return next;
