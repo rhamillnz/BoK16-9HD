@@ -13,6 +13,13 @@ const CHARACTERS = [
   { id: 'james', name: 'James', height: 1.78 },
   { id: 'pug', name: 'Pug', height: 1.7 },
   { id: 'patrus', name: 'Patrus', height: 1.65 },
+  { id: 'farmer', name: 'Farmer Holt', height: 1.76 },
+  { id: 'farmwife', name: 'Farmwife', height: 1.63 },
+  { id: 'farmgirl', name: 'Farmgirl', height: 1.3 },
+  { id: 'archer', name: 'Bandit archer', height: 1.78 },
+  { id: 'nighthawk', name: 'Nighthawk', height: 1.8 },
+  { id: 'deadmoredhel', name: 'Dead moredhel', height: 1.9 },
+  { id: 'deadtraveller', name: 'Dead traveller', height: 1.75 },
 ] as const;
 const CLIPS = ['idle', 'walk', 'run', 'sprint', 'attack', 'block', 'cast', 'hit', 'death'] as const;
 const VERSIONS = [
