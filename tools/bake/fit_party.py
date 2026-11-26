@@ -155,6 +155,17 @@ for side, sx in (('l', 1), ('r', -1)):
     for c in kids:
         h, t = pts[c.name]; c.head = IW @ (wr + rot @ (h - oldH)); c.tail = IW @ (wr + rot @ (t - oldH))
     print('fit', side, 'elbow', tuple(round(v, 3) for v in el), 'wrist', tuple(round(v, 3) for v in wr), 'tip', tuple(round(v, 3) for v in tip))
+# Arm bones carry their clips by absolute direction (the A-pose arm really is the T-pose arm turned down), so each one's
+# rest frame must be the reference frame turned the shortest way onto the new direction; Blender keeps the old roll
+# number instead, which twists the forearm and hand (palms ended up facing backwards).
+ARMS = re.compile(r'(upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)_')
+SM3 = SM.to_3x3()
+for b0 in eb:
+    if not ARMS.match(b0.name): continue
+    sb0 = src.data.bones[b0.name]
+    ds = (SM3 @ (sb0.tail_local - sb0.head_local)).normalized(); dt = (MW @ b0.tail - MW @ b0.head).normalized()
+    zs = (SM3 @ sb0.matrix_local.to_3x3().col[2]).normalized()
+    b0.align_roll(IW.to_3x3() @ (ds.rotation_difference(dt) @ zs))
 bpy.ops.object.mode_set(mode='OBJECT')
 for p in body.data.polygons: p.use_smooth = True
 
@@ -246,13 +257,60 @@ if os.environ.get('ROBE') == '1':
             if w > 1e-3: vg[gi].add([i], float(w), 'REPLACE')
             else: vg[gi].remove([i])
     print('robe weights blended on', len(idx), 'vertices')
+# --- tunic hems (every character without ROBE): cloth that hangs clear of the thigh should fall from the hips, not cling
+# to the leg. Between the knee and the hip, a vertex further from its thigh's axis than trousers reach hands part of its
+# leg weight to the pelvis, more the further out it is (the back hem, the skirt of a tunic, a coat's tails).
+if os.environ.get('ROBE') != '1':
+    bones = arm.data.bones; Mw = arm.matrix_world
+    seg = {s: (Mw @ bones['thigh_' + s].head_local, Mw @ bones['thigh_' + s].tail_local) for s in ('l', 'r')}
+    zh = seg['l'][0].z; zk = seg['l'][1].z
+    gid = {g.name: g.index for g in vg}; pel = gid.get('pelvis')
+    legs = {gid[n] for n in gid if n.split('_')[0] in ('thigh', 'calf')}
+    lowerset = {gid[n] for n in gid if n.split('_')[0] in ('thigh', 'calf', 'foot', 'ball', 'pelvis', 'root')}
+    moved = 0
+    for v in body.data.vertices:
+        if not (zk + 0.02 * Hm < v.co.z < zh + 0.03 * Hm) or pel is None: continue
+        ws = {e.group: e.weight for e in v.groups}
+        if sum(w for g, w in ws.items() if g in lowerset) < 0.6: continue
+        d = min((v.co - (h + (t - h) * min(1, max(0, intersect_point_line(v.co, h, t)[1])))).length for h, t in seg.values())
+        f = min(1.0, max(0.0, (d - 0.05 * Hm) / (0.035 * Hm)))
+        if f <= 0: continue
+        give = 0.65 * f; tot = 0.0
+        for g in list(ws):
+            if g in legs: tot += ws[g] * give; ws[g] *= (1 - give)
+        ws[pel] = ws.get(pel, 0.0) + tot
+        for g, w in ws.items(): vg[g].add([v.index], w, 'REPLACE')
+        moved += 1
+    print('hem weights softened on', moved, 'vertices')
 arm.data.pose_position = 'POSE'
 
-# --- clips: same pose relative to each bone's parent, converted from the reference rest to the fitted rest ---
+# --- clips ---
+# Trunk, legs, feet and clavicles copy the reference's movement away from its rest (each bone turns by the same amount in
+# world space), so the new mesh bends as the old one did even though its bones sit at different angles (straight spine,
+# feet to the boot toe). Arms and hands copy the reference's absolute direction, which turns the A-pose arm into the
+# clip's arm. The hips travel by the leg-length ratio, and every frame the lowest foot is set to the reference's lowest
+# foot height (scaled), so feet neither sink into the ground nor float.
+from mathutils import Matrix
 def rel(b): return (b.parent.matrix_local.inverted() @ b.matrix_local) if b.parent else b.matrix_local
-conv = {pb.name: (src.pose.bones[pb.name], rel(pb.bone).inverted() @ rel(src.data.bones[pb.name])) for pb in arm.pose.bones}
+order = []
+def walk(b):
+    order.append(b.name)
+    for c in b.children: walk(c)
+for b in arm.data.bones:
+    if b.parent is None: walk(b)
+TB = arm.data.bones; SB = src.data.bones
+restT = {n: TB[n].matrix_local.to_3x3() for n in order}; restS = {n: SB[n].matrix_local.to_3x3() for n in order}
+relT = {n: rel(TB[n]) for n in order}
+def legz(bones, M):
+    return (M @ bones['thigh_l'].head_local).z - (M @ bones['foot_l'].head_local).z
+KLEG = legz(TB, arm.matrix_world) / legz(SB, src.matrix_world)
+print('leg ratio %.4f (hip-height ratio was %.4f)' % (KLEG, SZT))
+FEET = [n for n in ('foot_l', 'foot_r', 'ball_l', 'ball_r') if n in TB]
+restzT = {n: (arm.matrix_world @ TB[n].head_local).z for n in FEET}; restzS = {n: (src.matrix_world @ SB[n].head_local).z for n in FEET}
+MW3i = arm.matrix_world.to_3x3().inverted()
 arm.animation_data_create(); src.animation_data_create(); made = []
 sc = bpy.context.scene
+for pb in arm.pose.bones: pb.rotation_mode = 'QUATERNION'
 for clip in clips:
     src.animation_data.action = clip
     if hasattr(src.animation_data, 'action_slot') and clip.slots and src.animation_data.action_slot is None:
@@ -262,14 +320,33 @@ for clip in clips:
     prev = {}
     for fr in range(f0, f1 + 1):
         sc.frame_set(fr)
-        for nn, (sb, C) in conv.items():
-            pb = arm.pose.bones[nn]; M = C @ sb.matrix_basis
-            q = M.to_quaternion()
-            if nn in prev and prev[nn].dot(q) < 0: q.negate()
-            prev[nn] = q; pb.rotation_mode = 'QUATERNION'; pb.rotation_quaternion = q
-            pb.keyframe_insert('rotation_quaternion', frame=fr, group=nn)
-            if nn in ('root', 'pelvis'):
-                pb.location = C.to_3x3() @ sb.location * SZT; pb.keyframe_insert('location', frame=fr, group=nn)
+        Pw = {}; basis = {}
+        def solve(fix=None):
+            for n in order:
+                sp = src.pose.bones[n]; Rs = sp.matrix.to_3x3().normalized()
+                Rw = Rs if ARMS.match(n) else Rs @ restS[n].inverted() @ restT[n]
+                par = TB[n].parent
+                Pp = Pw[par.name] if par else Matrix.Identity(4)
+                R3 = (Pp.to_3x3() @ relT[n].to_3x3()).inverted() @ Rw
+                loc = Vector()
+                if n in ('root', 'pelvis'):
+                    head = TB[n].head_local + KLEG * (sp.head - SB[n].head_local)
+                    if n == 'pelvis' and fix: head = head + fix
+                    loc = relT[n].to_3x3().inverted() @ ((Pp.inverted() @ head) - relT[n].translation)
+                B4 = Matrix.Translation(loc) @ R3.to_4x4()
+                basis[n] = (R3, loc); Pw[n] = Pp @ relT[n] @ B4
+        solve()
+        # ground: lowest foot of the target vs lowest foot of the reference, both as heights above their rest
+        zt = min((arm.matrix_world @ Pw[n].translation).z - restzT[n] for n in FEET)
+        zs = min(KLEG * ((src.matrix_world @ src.pose.bones[n].head).z - restzS[n]) for n in FEET)
+        if abs(zs - zt) > 1e-5: solve(MW3i @ Vector((0, 0, zs - zt)))
+        for n in order:
+            pb = arm.pose.bones[n]; R3, loc = basis[n]; q = R3.to_quaternion()
+            if n in prev and prev[n].dot(q) < 0: q.negate()
+            prev[n] = q; pb.rotation_quaternion = q
+            pb.keyframe_insert('rotation_quaternion', frame=fr, group=n)
+            if n in ('root', 'pelvis'):
+                pb.location = loc; pb.keyframe_insert('location', frame=fr, group=n)
     arm.animation_data.action = None
     made.append((clip.name, act, (f0, f1)))
 src.animation_data.action = None
