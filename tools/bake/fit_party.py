@@ -40,7 +40,14 @@ for o in ref_meshes:
         z = (M @ v.co).z; rz0 = min(rz0, z)
         if g and o.name == body_name and any(e.group == g.index and e.weight > 0.5 for e in v0.groups): rtop = max(rtop, z)
     ev.to_mesh_clear()
-assert rtop > -1e9, 'reference has no Head weights'
+if rtop < -1e9 + 1:   # Head weights on another mesh (a separate head): take the top of everything mostly on Head, else the top
+    for o in ref_meshes:
+        g = o.vertex_groups.get('Head'); ev = o.evaluated_get(dg); me = ev.to_mesh(); M = ev.matrix_world
+        for v, v0 in zip(me.vertices, o.data.vertices):
+            if g and any(e.group == g.index and e.weight > 0.5 for e in v0.groups): rtop = max(rtop, (M @ v.co).z)
+        ev.to_mesh_clear()
+    if rtop < -1e9 + 1:
+        rtop = max((o.matrix_world @ v.co).z for o in ref_meshes for v in o.data.vertices)
 src.data.pose_position = 'POSE'
 SM = src.matrix_world
 orig = {b.name: (SM @ b.head_local, SM @ b.tail_local) for b in src.data.bones}
