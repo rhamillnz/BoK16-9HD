@@ -1,0 +1,280 @@
+# Rig a baked Tripo character (tools/bake/run.sh output: A-pose, front -y in Blender) onto the game's party skeleton
+# (65 bones: root, pelvis, spine_01..03, neck_01, Head, clavicle/upperarm/lowerarm/hand + fingers, thigh/calf/foot/ball)
+# and carry over every clip of the reference model, so the game loads it exactly like the current party models.
+# Adapted from the tripo-to-game skill's fit_rig.py (Mixamo version):
+#   - the reference skeleton is scaled to the new mesh by head-top height, the spine moved to the centre of the torso
+#     slices, knee/ankle to the leg slices, elbow/wrist to slices along the shoulder -> hand-tip line (A-pose arms);
+#   - heat weights on a welded copy (the baked mesh is split along UV seams, heat weights fail on it), copied back by
+#     nearest vertex; finger weights go to the hand (Tripo hands are solid); unweighted bits go to the nearest bone;
+#   - each clip is re-baked so every bone keeps its pose relative to its parent, which converts the reference's T-pose
+#     rest to the new A-pose rest; root and pelvis travel is scaled with the skeleton.
+# blender -b -P fit_party.py -- REFERENCE.glb MESH.glb OUT.glb
+import bpy, sys, os, re
+import numpy as np
+from mathutils import Vector
+from mathutils.kdtree import KDTree
+from mathutils.geometry import intersect_point_line
+
+REF, MESH, OUT = sys.argv[sys.argv.index('--') + 1:][:3]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+
+# --- reference: armature (the clips' source, kept with its original rest) and its mesh (for the head-top height) ---
+bpy.ops.import_scene.gltf(filepath=REF)
+src = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
+ref_meshes = [o for o in bpy.data.objects if o.type == 'MESH' and o.parent == src]   # skip loose helpers (an Icosphere)
+clips = [a for a in bpy.data.actions]
+if src.animation_data:
+    src.animation_data.action = None
+    for t in list(src.animation_data.nla_tracks): src.animation_data.nla_tracks.remove(t)
+bpy.context.view_layer.update()
+# measure the reference as its skeleton deforms it in rest pose (the stored mesh need not match the bones):
+# head top = the highest vertex mostly on the Head bone (a hood or crossbow may stick up higher); floor = the lowest vertex
+src.data.pose_position = 'REST'; bpy.context.view_layer.update()
+dg = bpy.context.evaluated_depsgraph_get()
+# only the body counts for the head top: hoods and hats are separate meshes weighted to Head
+body_name = 'body' if any(o.name == 'body' for o in ref_meshes) else max(ref_meshes, key=lambda o: len(o.data.vertices)).name
+rtop = -1e9; rz0 = 1e9
+for o in ref_meshes:
+    g = o.vertex_groups.get('Head'); ev = o.evaluated_get(dg); me = ev.to_mesh(); M = ev.matrix_world
+    for v, v0 in zip(me.vertices, o.data.vertices):
+        z = (M @ v.co).z; rz0 = min(rz0, z)
+        if g and o.name == body_name and any(e.group == g.index and e.weight > 0.5 for e in v0.groups): rtop = max(rtop, z)
+    ev.to_mesh_clear()
+assert rtop > -1e9, 'reference has no Head weights'
+src.data.pose_position = 'POSE'
+SM = src.matrix_world
+orig = {b.name: (SM @ b.head_local, SM @ b.tail_local) for b in src.data.bones}
+print('reference: floor %.3f head top %.3f, Head bone at %.3f' % (rz0, rtop, orig['Head'][0].z))
+for o in [o for o in bpy.data.objects if o.type in ('MESH', 'EMPTY')]: bpy.data.objects.remove(o)
+
+# --- target armature: a copy of the reference, fitted to the new mesh ---
+arm = src.copy(); arm.data = src.data.copy(); arm.name = 'Armature'; arm.animation_data_clear()
+bpy.context.scene.collection.objects.link(arm)
+src.name = 'src_ref'
+before = set(bpy.data.objects)
+bpy.ops.import_scene.gltf(filepath=MESH)
+body = next(o for o in bpy.data.objects if o.type == 'MESH' and o not in before)
+mw0 = body.matrix_world.copy(); body.parent = None; body.matrix_world = mw0
+bpy.context.view_layer.objects.active = body; body.select_set(True)
+bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+for o in [o for o in bpy.data.objects if o.type == 'EMPTY']: bpy.data.objects.remove(o)
+body.name = body.data.name = 'body'
+
+V = np.array([tuple(v.co) for v in body.data.vertices]); zmin = V[:, 2].min(); Hm = V[:, 2].max() - zmin
+ctr = V[np.abs(V[:, 0]) < 0.05 * Hm]; mtop = ctr[:, 2].max()
+SZ = (mtop - zmin) / (rtop - rz0)
+for x in bpy.context.selected_objects: x.select_set(False)
+bpy.context.view_layer.objects.active = arm; arm.select_set(True); bpy.ops.object.mode_set(mode='EDIT')
+IW = arm.matrix_world.inverted(); MW = arm.matrix_world
+eb = arm.data.edit_bones
+hip0 = orig['pelvis'][0]
+sl = V[(np.abs(V[:, 2] - (zmin + (hip0.z - rz0) * SZ)) < 0.04 * Hm) & (np.abs(V[:, 0]) < 0.2 * Hm)]
+y0 = float(sl[:, 1].mean()) - hip0.y * SZ if len(sl) else 0.0
+print('fit: mesh H %.3f top(axis) %.3f ref H %.3f SZ %.4f y0 %.3f' % (Hm, mtop - zmin, rtop - rz0, SZ, y0))
+def put(p): return Vector((p.x * SZ, p.y * SZ + y0, zmin + (p.z - rz0) * SZ))
+for b in eb:
+    h, t = orig[b.name]; b.head = IW @ put(h); b.tail = IW @ put(t)
+def cen(mask, fallback):
+    q = V[mask]; return Vector((float(q[:, 0].mean()), float(q[:, 1].mean()), float(q[:, 2].mean()))) if len(q) > 30 else fallback
+def shift_tree(bone, d):
+    for c in [bone] + list(bone.children_recursive): c.head = c.head + (IW.to_3x3() @ d); c.tail = c.tail + (IW.to_3x3() @ d)
+def set_head(bn, p):   # move a joint, keeping the parent's tail on it when connected
+    bn.head = IW @ p
+    if bn.parent and bn.use_connect: bn.parent.tail = bn.head
+# The reference skeleton's proportions are its own (the current party models have shoulders at ~69 % of their height),
+# so the trunk and legs are placed from the new mesh: the neck is the narrowest slice between 78 and 92 % of the height,
+# the rest follows standard adult proportions, and depth (y) is the centre of each torso slice. Only the bones' rotations
+# carry the clips, so their lengths may change freely.
+for b0 in eb: b0.use_connect = False
+def Z(f): return zmin + f * Hm
+def ydepth(z, half=0.12):
+    q = V[(np.abs(V[:, 2] - z) < 0.015 * Hm) & (np.abs(V[:, 0]) < half * Hm)]
+    return float(q[:, 1].mean()) if len(q) > 30 else 0.0
+best = None
+for f in np.arange(0.78, 0.92, 0.004):
+    q = V[(np.abs(V[:, 2] - Z(f)) < 0.003 * Hm) & (np.abs(V[:, 0]) < 0.15 * Hm)]
+    if len(q) < 20: continue
+    w = float(q[:, 0].max() - q[:, 0].min())
+    if best is None or w < best[0]: best = (w, f)
+fneck = min(max(best[1] if best else 0.86, 0.85), 0.865)   # a high collar can make the jaw the narrowest slice
+print('neck at %.3f of the height (width %.3f m)' % (fneck, best[0] if best else -1))
+def P(x, f, y=None): return Vector((x, ydepth(Z(f)) if y is None else y, Z(f)))
+J = {'pelvis': P(0, 0.53), 'spine_01': P(0, 0.585), 'spine_02': P(0, 0.65), 'spine_03': P(0, 0.715),
+     'neck_01': P(0, fneck - 0.03), 'Head': P(0, fneck + 0.012)}
+chain = ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head']
+for n in chain: eb[n].head = IW @ J[n]
+for n0, n1 in zip(chain, chain[1:]): eb[n0].tail = IW @ J[n1]
+eb['Head'].tail = IW @ Vector((0, J['Head'].y, Z(1.0)))
+SZT = (J['pelvis'].z - zmin) / (orig['pelvis'][0].z - rz0)   # hips travel scale for the clips
+fsh = fneck - 0.075
+for side, sx in (('l', 1), ('r', -1)):
+    if (MW @ eb['thigh_l'].head).x < 0: sx = -sx
+    sh = P(sx * 0.105 * Hm, fsh, ydepth(Z(fsh)))
+    eb['clavicle_' + side].head = IW @ P(sx * 0.018 * Hm, fneck - 0.06); eb['clavicle_' + side].tail = IW @ sh
+    A0 = eb['upperarm_' + side]; d = sh - (MW @ A0.head)
+    for c in [A0] + list(A0.children_recursive): c.head = c.head + IW.to_3x3() @ d; c.tail = c.tail + IW.to_3x3() @ d
+    # legs: knee and ankle = centre of the leg slice at standard heights; foot to the sole and toe of the boot
+    U = eb['thigh_' + side]; L = eb['calf_' + side]; F = eb['foot_' + side]
+    sm = (V[:, 0] * sx > 0.02 * Hm) & (V[:, 0] * sx < 0.36 * Hm)
+    def cen2(f, w, fb):
+        q = V[sm & (np.abs(V[:, 2] - Z(f)) < w * Hm)]
+        return Vector((float(q[:, 0].mean()), float(q[:, 1].mean()), Z(f))) if len(q) > 30 else fb
+    nk = cen2(0.285, 0.02, P(sx * 0.09 * Hm, 0.285)); na = cen2(0.05, 0.012, P(sx * 0.09 * Hm, 0.05))
+    hip = Vector((sx * 0.055 * Hm, J['pelvis'].y, Z(0.50)))
+    U.head = IW @ hip; U.tail = IW @ nk; L.head = IW @ nk; L.tail = IW @ na
+    ft = V[sm & (V[:, 2] < Z(0.06))]
+    toe = Vector((float(ft[:, 0].mean()), float(ft[:, 1].min()), Z(0.012)))   # front is -y
+    ball = Vector((toe.x, na.y + 0.72 * (toe.y - na.y), Z(0.015)))
+    F.head = IW @ na; F.tail = IW @ ball
+    Bl = eb['ball_' + side]; Bl.head = IW @ ball; Bl.tail = IW @ toe
+    Lf = eb.get('ball_leaf_' + side)
+    if Lf: Lf.head = IW @ toe; Lf.tail = IW @ (toe + Vector((0, -0.03 * Hm, 0)))
+    print('fit', side, 'hip', tuple(round(v, 3) for v in hip), 'knee', tuple(round(v, 3) for v in nk),
+          'ankle', tuple(round(v, 3) for v in na), 'toe', tuple(round(v, 3) for v in toe), 'shoulder', tuple(round(v, 3) for v in sh))
+for side, sx in (('l', 1), ('r', -1)):
+    if (MW @ eb['thigh_l'].head).x < 0: sx = -sx
+    # arm: hand tip = the furthest-out vertex below the shoulder; elbow and wrist = slice centres along shoulder -> tip
+    A = eb['upperarm_' + side]; FA = eb['lowerarm_' + side]; H = eb['hand_' + side]
+    sh = MW @ A.head; cand = V[(V[:, 0] * sx > abs(sh.x)) & (V[:, 2] < sh.z - 0.05 * Hm)]
+    tipv = cand[np.argmax(cand[:, 0] * sx)]; near = cand[np.linalg.norm(cand - tipv, axis=1) < 0.06 * Hm]; tip = Vector(tuple(near.mean(axis=0)))
+    ax = tip - sh; Lx = ax.length; axn = np.array(tuple(ax.normalized())); P = V - np.array(tuple(sh)); tt = P @ axn
+    dist = np.linalg.norm(P - np.outer(tt, axn), axis=1)
+    la = (MW @ A.tail - MW @ A.head).length; lf = (MW @ FA.tail - MW @ FA.head).length; lh = (MW @ H.tail - MW @ H.head).length * 2.2; tot = la + lf + lh
+    def at(k): return cen((np.abs(tt - k * Lx) < 0.03 * Hm) & (dist < 0.11 * Hm) & (V[:, 0] * sx > abs(sh.x) + 0.04 * Hm), sh + ax * k)
+    el = at(la / tot); wr = at((la + lf) / tot)
+    oldH = MW @ H.head; oldT = MW @ H.tail; kids = list(H.children_recursive); pts = {c.name: (MW @ c.head, MW @ c.tail) for c in kids}
+    rot = (oldT - oldH).normalized().rotation_difference((tip - wr).normalized())
+    A.tail = IW @ el; FA.head = IW @ el; FA.tail = IW @ wr; H.head = IW @ wr; H.tail = IW @ (wr + rot @ (oldT - oldH))
+    for c in kids:
+        h, t = pts[c.name]; c.head = IW @ (wr + rot @ (h - oldH)); c.tail = IW @ (wr + rot @ (t - oldH))
+    print('fit', side, 'elbow', tuple(round(v, 3) for v in el), 'wrist', tuple(round(v, 3) for v in wr), 'tip', tuple(round(v, 3) for v in tip))
+bpy.ops.object.mode_set(mode='OBJECT')
+for p in body.data.polygons: p.use_smooth = True
+
+# --- heat weights on a welded copy, copied back by nearest vertex ---
+arm.data.pose_position = 'REST'; bpy.context.view_layer.update()
+import bmesh
+wc = body.copy(); wc.data = body.data.copy(); bpy.context.scene.collection.objects.link(wc)
+bm = bmesh.new(); bm.from_mesh(wc.data); bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=2e-4); bm.to_mesh(wc.data); bm.free()
+print('weld', len(body.data.vertices), '->', len(wc.data.vertices))
+for x in bpy.context.selected_objects: x.select_set(False)
+wc.select_set(True); arm.select_set(True); bpy.context.view_layer.objects.active = arm
+print('heat weights', bpy.ops.object.parent_set(type='ARMATURE_AUTO'))
+print('welded without weights', sum(1 for v in wc.data.vertices if not any(e.weight > 1e-4 for e in v.groups)))
+for g in wc.vertex_groups: body.vertex_groups.new(name=g.name)
+kd = KDTree(len(wc.data.vertices))
+for v in wc.data.vertices: kd.insert(v.co, v.index)
+kd.balance()
+gname = {g.index: g.name for g in wc.vertex_groups}
+for v in body.data.vertices:
+    _, j, _ = kd.find(v.co)
+    for e in wc.data.vertices[j].groups: body.vertex_groups[gname[e.group]].add([v.index], e.weight, 'REPLACE')
+bpy.data.objects.remove(wc)
+for x in bpy.context.selected_objects: x.select_set(False)
+body.select_set(True); arm.select_set(True); bpy.context.view_layer.objects.active = arm
+bpy.ops.object.parent_set(type='ARMATURE_NAME')
+vg = body.vertex_groups
+for side in ('l', 'r'):
+    hg = vg.get('hand_' + side) or vg.new(name='hand_' + side)
+    fg = [g for g in vg if re.match(r'(thumb|index|middle|ring|pinky)_\d\d(_leaf)?_%s$' % side, g.name)]
+    idx = {g.index for g in fg}; moved = 0
+    for v in body.data.vertices:
+        w = sum(e.weight for e in v.groups if e.group in idx)
+        if w > 0: hg.add([v.index], w, 'ADD'); moved += 1
+    for g in fg: vg.remove(g)
+    print('fingers -> hand', side, moved)
+for leaf, par in (('ball_leaf_l', 'ball_l'), ('ball_leaf_r', 'ball_r')):
+    g0 = vg.get(leaf)
+    if not g0: continue
+    pg = vg.get(par) or vg.new(name=par)
+    for v in body.data.vertices:
+        for e in v.groups:
+            if e.group == g0.index: pg.add([v.index], e.weight, 'ADD')
+    vg.remove(g0)
+nw = [v for v in body.data.vertices if not any(e.weight > 1e-4 for e in v.groups)]
+print('verts without weights', len(nw))
+if nw:
+    segs = [(b.name, arm.matrix_world @ b.head_local, arm.matrix_world @ b.tail_local) for b in arm.data.bones
+            if b.use_deform and 'leaf' not in b.name and b.name != 'root' and not re.match(r'(thumb|index|middle|ring|pinky)', b.name)]
+    for v in nw:
+        p = v.co; best = None; bd = 1e9
+        for n0, h, t in segs:
+            q, k = intersect_point_line(p, h, t); k = min(1, max(0, k)); q = h + (t - h) * k; d = (p - q).length
+            if d < bd: bd = d; best = n0
+        (vg.get(best) or vg.new(name=best)).add([v.index], 1.0, 'REPLACE')
+# --- ROBE=1: robes and long skirts swing as one piece instead of splitting into trouser legs ---
+# Between the hips and the hem, each vertex's weights are averaged with its neighbours at the same height across a wide
+# radius (blurring the left and right legs together in the middle of the skirt), the calves hand most of their pull to
+# the thighs, and some weight goes to the pelvis near the top.
+if os.environ.get('ROBE') == '1':
+    gid = {g.name: g.index for g in vg}; names = [g.name for g in vg]
+    zh = (arm.matrix_world @ arm.data.bones['thigh_l'].head_local).z; za = (arm.matrix_world @ arm.data.bones['foot_l'].head_local).z
+    Wm = np.zeros((len(body.data.vertices), len(names)))
+    for v in body.data.vertices:
+        for e in v.groups: Wm[v.index, e.group] = e.weight
+    # only the skirt: vertices in the hip-to-hem band that belong mostly to the legs and pelvis (not hands hanging there)
+    lower = [gid[n] for n in gid if n.split('_')[0] in ('thigh', 'calf', 'foot', 'ball', 'pelvis', 'root')]
+    idx = [v.index for v in body.data.vertices if za + 0.01 * Hm < v.co.z < zh + 0.02 * Hm and Wm[v.index, lower].sum() > 0.6]
+    for side in ('l', 'r'):   # calves -> mostly thighs (cloth does not bend at the knee)
+        c, t = gid.get('calf_' + side), gid.get('thigh_' + side)
+        if c is not None and t is not None:
+            Wm[idx, t] += 0.7 * Wm[idx, c]; Wm[idx, c] *= 0.3
+    pts = np.array([tuple(body.data.vertices[i].co) for i in idx]) * np.array([1.0, 1.0, 4.0])   # same height counts most
+    kd2 = KDTree(len(idx))
+    for k, q in enumerate(pts): kd2.insert(q, k)
+    kd2.balance()
+    R = 0.09 * Hm
+    for _ in range(2):
+        sub = Wm[idx].copy()
+        for k, q in enumerate(pts):
+            nb = [j for _, j, _ in kd2.find_range(q, R)]
+            Wm[idx[k]] = sub[nb].mean(axis=0)
+    pel = gid.get('pelvis')
+    if pel is not None:   # near the hips, a share of the pull goes to the pelvis
+        z = np.array([body.data.vertices[i].co.z for i in idx]); f = np.clip((z - (zh - 0.08 * Hm)) / (0.1 * Hm), 0, 1) * 0.5
+        Wm[idx] *= (1 - f)[:, None]; Wm[idx, pel] += f
+    Wm[idx] /= np.maximum(Wm[idx].sum(axis=1, keepdims=True), 1e-6)
+    for i in idx:
+        for gi, w in enumerate(Wm[i]):
+            if w > 1e-3: vg[gi].add([i], float(w), 'REPLACE')
+            else: vg[gi].remove([i])
+    print('robe weights blended on', len(idx), 'vertices')
+arm.data.pose_position = 'POSE'
+
+# --- clips: same pose relative to each bone's parent, converted from the reference rest to the fitted rest ---
+def rel(b): return (b.parent.matrix_local.inverted() @ b.matrix_local) if b.parent else b.matrix_local
+conv = {pb.name: (src.pose.bones[pb.name], rel(pb.bone).inverted() @ rel(src.data.bones[pb.name])) for pb in arm.pose.bones}
+arm.animation_data_create(); src.animation_data_create(); made = []
+sc = bpy.context.scene
+for clip in clips:
+    src.animation_data.action = clip
+    if hasattr(src.animation_data, 'action_slot') and clip.slots and src.animation_data.action_slot is None:
+        src.animation_data.action_slot = clip.slots[0]
+    f0, f1 = (int(round(x)) for x in clip.frame_range)
+    act = bpy.data.actions.new(clip.name + '_fit'); act.use_fake_user = True; arm.animation_data.action = act
+    prev = {}
+    for fr in range(f0, f1 + 1):
+        sc.frame_set(fr)
+        for nn, (sb, C) in conv.items():
+            pb = arm.pose.bones[nn]; M = C @ sb.matrix_basis
+            q = M.to_quaternion()
+            if nn in prev and prev[nn].dot(q) < 0: q.negate()
+            prev[nn] = q; pb.rotation_mode = 'QUATERNION'; pb.rotation_quaternion = q
+            pb.keyframe_insert('rotation_quaternion', frame=fr, group=nn)
+            if nn in ('root', 'pelvis'):
+                pb.location = C.to_3x3() @ sb.location * SZT; pb.keyframe_insert('location', frame=fr, group=nn)
+    arm.animation_data.action = None
+    made.append((clip.name, act, (f0, f1)))
+src.animation_data.action = None
+for clip in clips: bpy.data.actions.remove(clip)
+bpy.data.objects.remove(src)
+for name, act, _ in made: act.name = name
+print('clips', [(n, r) for n, _, r in made])
+# a T-less rest is what the game binds; leave the armature in rest pose with no active action
+for x in bpy.context.selected_objects: x.select_set(False)
+for o in (arm, body): o.select_set(True)
+bpy.context.view_layer.objects.active = arm
+print(bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', use_selection=True, export_skins=True, export_animations=True,
+    export_animation_mode='ACTIONS', export_force_sampling=True, export_frame_step=1, export_optimize_animation_size=True,
+    export_image_format='WEBP', export_image_quality=90, export_yup=True, export_draco_mesh_compression_enable=True))
+bpy.ops.wm.save_as_mainfile(filepath=os.path.splitext(OUT)[0] + '.blend')

@@ -10,12 +10,18 @@ const CHARACTERS = [
   { id: 'locklear', name: 'Locklear', height: 1.8 },
   { id: 'gorath', name: 'Gorath', height: 1.95 },
   { id: 'owyn', name: 'Owyn', height: 1.75 },
+  { id: 'james', name: 'James', height: 1.78 },
+  { id: 'pug', name: 'Pug', height: 1.7 },
+  { id: 'patrus', name: 'Patrus', height: 1.65 },
 ] as const;
+const CLIPS = ['idle', 'walk', 'run', 'sprint', 'attack', 'block', 'cast', 'hit', 'death'] as const;
 const VERSIONS = [
   { id: 'current', name: 'Current game model' },
   { id: 'local', name: 'Local build (Hunyuan + Hi3D)' },
   { id: 'tripo', name: 'Tripo H3.1, baked' },
 ] as const;
+/** Files tried per column, first found wins: the Tripo column prefers the rigged model (with the game's clips). */
+const FILES: Record<string, string[]> = { current: ['current'], local: ['local'], tripo: ['rigged', 'tripo'] };
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const labels = document.querySelector<HTMLDivElement>('#labels')!;
@@ -36,6 +42,7 @@ interface Column {
   scene: THREE.Scene;
   model?: THREE.Object3D;
   mixer?: THREE.AnimationMixer;
+  clips?: THREE.AnimationClip[];
   key: THREE.DirectionalLight;
   fill: THREE.HemisphereLight;
   label: HTMLDivElement;
@@ -61,7 +68,7 @@ const makeColumn = (): Column => {
 const columns = VERSIONS.map(makeColumn);
 labels.style.gridTemplateColumns = `repeat(${columns.length}, 1fr)`;
 
-const state = { char: 0, turn: false, game: false, wire: false, animate: false };
+const state = { char: 0, turn: false, game: false, wire: false, animate: true, clip: 'idle' as string };
 
 const fmtMB = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
 const triangles = (o: THREE.Object3D) => {
@@ -102,11 +109,18 @@ async function loadCharacter(i: number) {
       col.mixer = undefined;
       col.label.className = 'label';
       col.label.innerHTML = `<b>${v.name}</b><small>loading…</small>`;
-      const url = `/models/compare/${ch.id}_${v.id}.glb`;
       try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(String(res.status));
-        const buf = await res.arrayBuffer();
+        let buf: ArrayBuffer | undefined;
+        let rigged = false;
+        for (const f of FILES[v.id]!) {
+          const res = await fetch(`/models/compare/${ch.id}_${f}.glb`);
+          // Vite answers unknown paths with index.html, so check the type as well as the status.
+          if (!res.ok || (res.headers.get('content-type') ?? '').includes('text/html')) continue;
+          buf = await res.arrayBuffer();
+          rigged = f === 'rigged';
+          break;
+        }
+        if (!buf) throw new Error('missing');
         const gltf = await loader.parseAsync(buf, '');
         if (token !== loadToken) return;
         const model = gltf.scene;
@@ -122,11 +136,10 @@ async function loadCharacter(i: number) {
         col.model = model;
         if (gltf.animations.length > 0) {
           col.mixer = new THREE.AnimationMixer(model);
-          const idle = gltf.animations.find((a) => /idle/i.test(a.name)) ?? gltf.animations[0]!;
-          col.mixer.clipAction(idle).play();
-          col.mixer.update(0); // stand in the idle pose, not the raw T-pose, even when not animating
+          col.clips = gltf.animations;
+          playClip(col);
         }
-        col.label.innerHTML = `<b>${v.name}</b><small>${Math.round(triangles(model)).toLocaleString()} triangles · ${fmtMB(buf.byteLength)}${gltf.animations.length ? ` · ${gltf.animations.length} clips` : ''}</small>`;
+        col.label.innerHTML = `<b>${v.name}${rigged ? ', rigged' : ''}</b><small>${Math.round(triangles(model)).toLocaleString()} triangles · ${fmtMB(buf.byteLength)}${gltf.animations.length ? ` · ${gltf.animations.length} clips` : ''}</small>`;
         applyLook();
       } catch {
         if (token !== loadToken) return;
@@ -135,6 +148,16 @@ async function loadCharacter(i: number) {
       }
     }),
   );
+}
+
+/** Play the selected clip on a column (the clips match by name across the game's party models). */
+function playClip(col: Column) {
+  if (!col.mixer || !col.clips) return;
+  const clip =
+    col.clips.find((a) => a.name === state.clip) ?? col.clips.find((a) => /idle/i.test(a.name)) ?? col.clips[0]!;
+  col.mixer.stopAllAction();
+  col.mixer.clipAction(clip).reset().play();
+  col.mixer.update(0); // show the clip's first pose, not the raw T-pose, even when paused
 }
 
 function applyLook() {
@@ -191,12 +214,19 @@ buttons(
   },
 );
 buttons('#views', Object.keys(VIEWS), (i) => setView(Object.keys(VIEWS)[i]!));
+buttons('#clips', [...CLIPS], (i) => {
+  state.clip = CLIPS[i]!;
+  columns.forEach(playClip);
+});
 buttons(
   '#opts',
-  ['Turntable', 'Game lighting', 'Wireframe', 'Animate'],
+  ['Turntable', 'Game lighting', 'Wireframe', 'Pause'],
   (i) => {
-    const key = (['turn', 'game', 'wire', 'animate'] as const)[i]!;
-    state[key] = !state[key];
+    if (i === 3) state.animate = !state.animate;
+    else {
+      const key = (['turn', 'game', 'wire'] as const)[i]!;
+      state[key] = !state[key];
+    }
     applyLook();
   },
   0,
