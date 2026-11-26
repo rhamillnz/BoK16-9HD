@@ -233,25 +233,41 @@ if os.environ.get('ROBE') == '1':
     # only the skirt: vertices in the hip-to-hem band that belong mostly to the legs and pelvis (not hands hanging there)
     lower = [gid[n] for n in gid if n.split('_')[0] in ('thigh', 'calf', 'foot', 'ball', 'pelvis', 'root')]
     idx = [v.index for v in body.data.vertices if za + 0.01 * Hm < v.co.z < zh + 0.02 * Hm and Wm[v.index, lower].sum() > 0.6]
-    for side in ('l', 'r'):   # calves -> mostly thighs (cloth does not bend at the knee)
+    W0 = Wm[idx].copy()   # the plain heat weights, for the leg itself below the knee
+    # calves -> mostly thighs above the knee band (cloth does not bend at the knee), but toward the hem the shins keep more
+    # of their pull, so a long skirt is pushed along with the feet instead of leaving the shoes out on their own
+    zk = (arm.matrix_world @ arm.data.bones['calf_l'].head_local).z
+    zv = np.array([body.data.vertices[i].co.z for i in idx])
+    give = 0.25 + 0.45 * np.clip((zv - za) / max(zk - za, 1e-6), 0, 1)
+    for side in ('l', 'r'):
         c, t = gid.get('calf_' + side), gid.get('thigh_' + side)
         if c is not None and t is not None:
-            Wm[idx, t] += 0.7 * Wm[idx, c]; Wm[idx, c] *= 0.3
+            Wm[idx, t] += give * Wm[idx, c]; Wm[idx, c] *= (1 - give)
     pts = np.array([tuple(body.data.vertices[i].co) for i in idx]) * np.array([1.0, 1.0, 4.0])   # same height counts most
     kd2 = KDTree(len(idx))
     for k, q in enumerate(pts): kd2.insert(q, k)
     kd2.balance()
     R = 0.09 * Hm
+    rk = 0.55 + 0.45 * np.clip((zv - za) / max(zk - za, 1e-6), 0, 1)   # narrower blend near the hem
     for _ in range(2):
         sub = Wm[idx].copy()
         for k, q in enumerate(pts):
-            nb = [j for _, j, _ in kd2.find_range(q, R)]
+            nb = [j for _, j, _ in kd2.find_range(q, R * rk[k])]
             Wm[idx[k]] = sub[nb].mean(axis=0)
     pel = gid.get('pelvis')
     if pel is not None:   # near the hips, a share of the pull goes to the pelvis
         z = np.array([body.data.vertices[i].co.z for i in idx]); f = np.clip((z - (zh - 0.08 * Hm)) / (0.1 * Hm), 0, 1) * 0.5
         Wm[idx] *= (1 - f)[:, None]; Wm[idx, pel] += f
     Wm[idx] /= np.maximum(Wm[idx].sum(axis=1, keepdims=True), 1e-6)
+    # below the knee, the leg itself (shins and stockings showing under a shorter dress, ankles under a long one) stays
+    # on the leg: only cloth hanging clear of the shin takes the blended skirt weights, with a soft edge between
+    segc = {x: (arm.matrix_world @ arm.data.bones['calf_' + x].head_local, arm.matrix_world @ arm.data.bones['calf_' + x].tail_local) for x in ('l', 'r')}
+    for k, i in enumerate(idx):
+        co = body.data.vertices[i].co
+        if co.z >= zk: continue
+        d = min((co - (h + (t - h) * min(1, max(0, intersect_point_line(co, h, t)[1])))).length for h, t in segc.values())
+        m = min(1.0, max(0.0, (d - 0.035 * Hm) / (0.025 * Hm)))
+        Wm[i] = m * Wm[i] + (1 - m) * W0[k]
     for i in idx:
         for gi, w in enumerate(Wm[i]):
             if w > 1e-3: vg[gi].add([i], float(w), 'REPLACE')
@@ -288,8 +304,9 @@ arm.data.pose_position = 'POSE'
 # Trunk, legs, feet and clavicles copy the reference's movement away from its rest (each bone turns by the same amount in
 # world space), so the new mesh bends as the old one did even though its bones sit at different angles (straight spine,
 # feet to the boot toe). Arms and hands copy the reference's absolute direction, which turns the A-pose arm into the
-# clip's arm. The hips travel by the leg-length ratio, and every frame the lowest foot is set to the reference's lowest
-# foot height (scaled), so feet neither sink into the ground nor float.
+# clip's arm. The hips travel by the leg-length ratio; each ankle is then placed where the reference's is (scaled, at
+# its height above the floor) by two-bone IK, so both feet plant instead of one sinking or hanging; the spine's bend is
+# eased by UPRIGHT (default 0.9, 10 % straighter than the reference).
 from mathutils import Matrix
 def rel(b): return (b.parent.matrix_local.inverted() @ b.matrix_local) if b.parent else b.matrix_local
 order = []
@@ -308,6 +325,12 @@ print('leg ratio %.4f (hip-height ratio was %.4f)' % (KLEG, SZT))
 FEET = [n for n in ('foot_l', 'foot_r', 'ball_l', 'ball_r') if n in TB]
 restzT = {n: (arm.matrix_world @ TB[n].head_local).z for n in FEET}; restzS = {n: (src.matrix_world @ SB[n].head_local).z for n in FEET}
 MW3i = arm.matrix_world.to_3x3().inverted()
+from mathutils import Quaternion
+U = (MW3i @ Vector((0, 0, 1))).normalized()          # up, in armature space
+SPINE = ('spine_01', 'spine_02', 'spine_03')
+UPR = float(os.environ.get('UPRIGHT', '0.9'))         # share of the reference's spine bend kept (0.9 = 10 % straighter)
+LEGS = [('thigh_' + x, 'calf_' + x, 'foot_' + x) for x in ('l', 'r')]
+restH = {n: TB[n].head_local.copy() for n in order}; restHS = {n: SB[n].head_local.copy() for n in order}
 arm.animation_data_create(); src.animation_data_create(); made = []
 sc = bpy.context.scene
 for pb in arm.pose.bones: pb.rotation_mode = 'QUATERNION'
@@ -320,26 +343,60 @@ for clip in clips:
     prev = {}
     for fr in range(f0, f1 + 1):
         sc.frame_set(fr)
+        # target world rotations: arms absolute, the rest by the reference's movement from rest; the spine's bend
+        # relative to the pelvis is eased toward straight by UPRIGHT (children keep their own world rotations)
+        Ds = {}; Dn = {}; Rw0 = {}
+        for n in order:
+            Rs = src.pose.bones[n].matrix.to_3x3().normalized(); Ds[n] = Rs @ restS[n].inverted()
+            if ARMS.match(n): Rw0[n] = Rs; continue
+            D = Ds[n]
+            if n in SPINE:
+                par = TB[n].parent.name
+                D = Dn[par] @ Quaternion().slerp((Ds[par].inverted() @ D).to_quaternion(), UPR).to_matrix()
+            Dn[n] = D; Rw0[n] = D @ restT[n]
         Pw = {}; basis = {}
-        def solve(fix=None):
+        def solve(Rw, fix=None):
             for n in order:
-                sp = src.pose.bones[n]; Rs = sp.matrix.to_3x3().normalized()
-                Rw = Rs if ARMS.match(n) else Rs @ restS[n].inverted() @ restT[n]
+                sp = src.pose.bones[n]
                 par = TB[n].parent
                 Pp = Pw[par.name] if par else Matrix.Identity(4)
-                R3 = (Pp.to_3x3() @ relT[n].to_3x3()).inverted() @ Rw
+                R3 = (Pp.to_3x3() @ relT[n].to_3x3()).inverted() @ Rw[n]
                 loc = Vector()
                 if n in ('root', 'pelvis'):
                     head = TB[n].head_local + KLEG * (sp.head - SB[n].head_local)
-                    if n == 'pelvis' and fix: head = head + fix
+                    if n == 'pelvis' and fix is not None: head = head + fix
                     loc = relT[n].to_3x3().inverted() @ ((Pp.inverted() @ head) - relT[n].translation)
                 B4 = Matrix.Translation(loc) @ R3.to_4x4()
                 basis[n] = (R3, loc); Pw[n] = Pp @ relT[n] @ B4
-        solve()
-        # ground: lowest foot of the target vs lowest foot of the reference, both as heights above their rest
-        zt = min((arm.matrix_world @ Pw[n].translation).z - restzT[n] for n in FEET)
-        zs = min(KLEG * ((src.matrix_world @ src.pose.bones[n].head).z - restzS[n]) for n in FEET)
-        if abs(zs - zt) > 1e-5: solve(MW3i @ Vector((0, 0, zs - zt)))
+        # feet: each ankle goes where the reference's is (around the hips, scaled) at the reference's height above the
+        # floor, by bending that leg (two-bone IK in the knee's own plane); the foot keeps its own rotation
+        def legs_ik(fix):
+            solve(Rw0, fix); Rw = dict(Rw0); targets = {}
+            Pt = Pw['pelvis'].translation; Ps = src.pose.bones['pelvis'].head
+            for t, c, f in LEGS:
+                H = Pw[t].translation.copy(); K = Pw[c].translation.copy(); A = Pw[f].translation.copy()
+                As = src.pose.bones[f].head
+                T = Pt + KLEG * (As - Ps)
+                hz = restH[f].dot(U) + KLEG * (As - restHS[f]).dot(U)
+                T = T + U * (hz - T.dot(U)); targets[f] = T
+                L1 = (K - H).length; L2 = (A - K).length; v = T - H
+                d = min(max(v.length, abs(L1 - L2) + 1e-4), (L1 + L2) * 0.9995); vn = v.normalized()
+                pole = (K - H) - vn * (K - H).dot(vn)
+                if pole.length < 1e-6: pole = Pw[c].to_3x3() @ Vector((0, 0, 1)); pole = pole - vn * pole.dot(vn)
+                pole.normalize()
+                a = (L1 * L1 + d * d - L2 * L2) / (2 * d); h = max(L1 * L1 - a * a, 0) ** 0.5
+                K2 = H + vn * a + pole * h; A2 = H + vn * d
+                R1 = (K - H).rotation_difference(K2 - H).to_matrix()
+                R2 = (R1 @ (A - K)).rotation_difference(A2 - K2).to_matrix()
+                Rw[t] = R1 @ Rw0[t]; Rw[c] = R2 @ R1 @ Rw0[c]
+            solve(Rw, fix)
+            # a leg that cannot reach leaves its foot above the target: report how far, so the hips can come down
+            return max(0.0, max((Pw[f].translation - targets[f]).dot(U) for _, _, f in LEGS))
+        fix = Vector((0, 0, 0))
+        for _ in range(3):
+            over = legs_ik(fix)
+            if over < 0.002: break
+            fix = fix - U * (over + 0.002)
         for n in order:
             pb = arm.pose.bones[n]; R3, loc = basis[n]; q = R3.to_quaternion()
             if n in prev and prev[n].dot(q) < 0: q.negate()
