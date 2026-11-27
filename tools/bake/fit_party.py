@@ -9,13 +9,21 @@
 #   - each clip is re-baked so every bone keeps its pose relative to its parent, which converts the reference's T-pose
 #     rest to the new A-pose rest; root and pelvis travel is scaled with the skeleton.
 # blender -b -P fit_party.py -- REFERENCE.glb MESH.glb OUT.glb
-import bpy, sys, os, re, math
+import bpy, sys, os, re, math, json
 import numpy as np
 from mathutils import Vector, Matrix, Quaternion
 from mathutils.kdtree import KDTree
 from mathutils.geometry import intersect_point_line
 
 REF, MESH, OUT = sys.argv[sys.argv.index('--') + 1:][:3]
+GARMENTS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'garments.json')
+with open(GARMENTS_PATH, 'r', encoding='utf-8') as _gf:
+    GARMENTS = json.load(_gf)
+CHAR_ID = os.environ.get('CHAR') or os.path.basename(OUT).split('_')[0].lower()
+GCFG = GARMENTS[CHAR_ID]
+if GCFG.get('locked'):
+    print(f'SKIPPED fit_party: {CHAR_ID} is locked in garments.json')
+    sys.exit(0)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
 # --- reference: armature (the clips' source, kept with its original rest) and its mesh (for the head-top height) ---
@@ -136,7 +144,7 @@ for side, sx in (('l', 1), ('r', -1)):
         na = Vector((bx, float(ft_sole[:, 1].mean()) if len(ft_sole) else J['pelvis'].y, Z(0.05)))
     hip = Vector((sx * 0.055 * Hm, J['pelvis'].y, Z(0.50)))
     p_line = hip.lerp(na, (0.50 - 0.285) / (0.50 - 0.05))
-    if os.environ.get('ROBE') == '1':
+    if GCFG['legs'] in ('long_robe', 'dress_short'):
         nk = Vector((p_line.x, p_line.y - 0.012 * Hm, Z(0.285)))
     else:
         qk = V[sm & (np.abs(V[:, 2] - Z(0.285)) < 0.02 * Hm) & (np.hypot(V[:, 0] - p_line.x, V[:, 1] - p_line.y) < 0.062 * Hm)]
@@ -339,90 +347,65 @@ for v in body.data.vertices:
         debleed += 1
 print('arm/body weight bleed cleaned on', debleed, 'vertices')
 def ramp(x, w): return min(1.0, max(0.0, x / w))
-# --- ROBE=1: robes and long skirts swing as one piece instead of splitting into trouser legs ---
-# Between the hips and the hem, each vertex's weights are averaged with its neighbours at the same height across a wide
-# radius (blurring the left and right legs together in the middle of the skirt), the calves hand most of their pull to
-# the thighs, and some weight goes to the pelvis near the top.
-if os.environ.get('ROBE') == '1':
+# --- garment-category base body/skirt weighting from garments.json ---
+# long_robe: blend skirt across left/right legs between hem and belt while shielding shoes below hem and upper buttocks;
+# dress_short: blend skirt strictly above hem, leaving lower legs/stockings/boots 100% on plain leg weights;
+# trousers: keep 100% pure natural leg/pelvis heat weights (zero pelvis stealing onto thighs/buttocks).
+if GCFG['legs'] in ('long_robe', 'dress_short'):
     gid = {g.name: g.index for g in vg}; names = [g.name for g in vg]
-    zh = (arm.matrix_world @ arm.data.bones['thigh_l'].head_local).z; za = (arm.matrix_world @ arm.data.bones['foot_l'].head_local).z
+    zh = (arm.matrix_world @ arm.data.bones['thigh_l'].head_local).z
+    za = (arm.matrix_world @ arm.data.bones['foot_l'].head_local).z
+    zk = (arm.matrix_world @ arm.data.bones['calf_l'].head_local).z
     pel_y = (arm.matrix_world @ arm.data.bones['pelvis'].head_local).y
+    is_long_robe = (GCFG['legs'] == 'long_robe')
+    z_hem_w = zmin + (GCFG['hem'] + (0.0 if is_long_robe else 0.005)) * Hm
+    z_belt_w = zmin + GCFG.get('belt', 0.54) * Hm
     Wm = np.zeros((len(body.data.vertices), len(names)))
     for v in body.data.vertices:
         for e in v.groups: Wm[v.index, e.group] = e.weight
-    # only the skirt: vertices in the hip-to-hem band that belong mostly to the legs and pelvis (not hands hanging there)
     lower = [gid[n] for n in gid if n.split('_')[0] in ('thigh', 'calf', 'foot', 'ball', 'pelvis', 'root')]
-    idx = [v.index for v in body.data.vertices if za + 0.01 * Hm < v.co.z < zh + 0.02 * Hm and Wm[v.index, lower].sum() > 0.6]
-    W0 = Wm[idx].copy()   # the plain heat weights, for the leg itself below the knee
-    # calves -> mostly thighs above the knee band (cloth does not bend at the knee), but toward the hem the shins keep more
-    # of their pull, so a long skirt is pushed along with the feet instead of leaving the shoes out on their own
-    zk = (arm.matrix_world @ arm.data.bones['calf_l'].head_local).z
-    zv = np.array([body.data.vertices[i].co.z for i in idx])
-    give = 0.25 + 0.45 * np.clip((zv - za) / max(zk - za, 1e-6), 0, 1)
-    for side in ('l', 'r'):
-        c, t = gid.get('calf_' + side), gid.get('thigh_' + side)
-        if c is not None and t is not None:
-            Wm[idx, t] += give * Wm[idx, c]; Wm[idx, c] *= (1 - give)
-    pts = np.array([tuple(body.data.vertices[i].co) for i in idx]) * np.array([1.0, 1.0, 4.0])   # same height counts most
-    kd2 = KDTree(len(idx))
-    for k, q in enumerate(pts): kd2.insert(q, k)
-    kd2.balance()
-    R = 0.09 * Hm
-    rk = 0.55 + 0.45 * np.clip((zv - za) / max(zk - za, 1e-6), 0, 1)   # narrower blend near the hem
-    for _ in range(2):
-        sub = Wm[idx].copy()
-        for k, q in enumerate(pts):
-            nb = [j for _, j, _ in kd2.find_range(q, R * rk[k])]
-            Wm[idx[k]] = sub[nb].mean(axis=0)
-    pel = gid.get('pelvis')
-    if pel is not None:   # near the hips, a share of the pull goes to the pelvis
-        z = np.array([body.data.vertices[i].co.z for i in idx]); f = np.clip((z - (zh - 0.08 * Hm)) / (0.1 * Hm), 0, 1) * 0.5
-        Wm[idx] *= (1 - f)[:, None]; Wm[idx, pel] += f
-    Wm[idx] /= np.maximum(Wm[idx].sum(axis=1, keepdims=True), 1e-6)
-    # below the knee, the leg itself (shins and stockings showing under a shorter dress, ankles under a long one) stays
-    # on the leg, and the upper buttocks keep natural thigh+pelvis heat weights rather than skirt blur
-    segc = [(arm.matrix_world @ arm.data.bones[b + x].head_local, arm.matrix_world @ arm.data.bones[b + x].tail_local) for b in ('calf_', 'thigh_') for x in ('l', 'r')]
-    for k, i in enumerate(idx):
-        co = body.data.vertices[i].co
-        if co.z > zh - 0.05 * Hm and co.y > pel_y + 0.01 * Hm:
-            seat = ramp(co.z - (zh - 0.05 * Hm), 0.035 * Hm) * ramp(co.y - (pel_y + 0.01 * Hm), 0.03 * Hm)
-            Wm[i] = (1.0 - seat) * Wm[i] + seat * W0[k]
-        up = min(1.0, max(0.0, (zk + 0.12 * Hm - co.z) / (0.06 * Hm)))
-        if up <= 0: continue
-        d = min((co - (h + (t - h) * min(1, max(0, intersect_point_line(co, h, t)[1])))).length for h, t in segc)
-        m = 1 - up * (1 - min(1.0, max(0.0, (d - 0.060 * Hm) / (0.025 * Hm))))
-        Wm[i] = m * Wm[i] + (1 - m) * W0[k]
-    for i in idx:
-        for gi, w in enumerate(Wm[i]):
-            if w > 1e-3: vg[gi].add([i], float(w), 'REPLACE')
-            else: vg[gi].remove([i])
-    print('robe weights blended on', len(idx), 'vertices')
-# --- tunic hems (every character without ROBE): cloth that hangs clear of the thigh below the buttocks falls partly from
-# the hips; trousers and buttocks themselves (above zh - 0.045*Hm) stay strictly on their natural thigh + pelvis heat weights.
-if os.environ.get('ROBE') != '1':
-    bones = arm.data.bones; Mw = arm.matrix_world
-    seg = {s: (Mw @ bones['thigh_' + s].head_local, Mw @ bones['thigh_' + s].tail_local) for s in ('l', 'r')}
-    zh = seg['l'][0].z; zk = seg['l'][1].z
-    gid = {g.name: g.index for g in vg}; pel = gid.get('pelvis')
-    legs = {gid[n] for n in gid if n.split('_')[0] in ('thigh', 'calf')}
-    lowerset = {gid[n] for n in gid if n.split('_')[0] in ('thigh', 'calf', 'foot', 'ball', 'pelvis', 'root')}
-    moved = 0
-    for v in body.data.vertices:
-        if not (zk + 0.02 * Hm < v.co.z < zh - 0.045 * Hm) or pel is None: continue
-        ws = {e.group: e.weight for e in v.groups}
-        if sum(w for g, w in ws.items() if g in lowerset) < 0.6: continue
-        d = min((v.co - (h + (t - h) * min(1, max(0, intersect_point_line(v.co, h, t)[1])))).length for h, t in seg.values())
-        f_z = ramp((zh - 0.045 * Hm) - v.co.z, 0.035 * Hm)
-        f_d = ramp(d - 0.068 * Hm, 0.030 * Hm)
-        give = 0.55 * f_z * f_d
-        if give <= 0: continue
-        tot = 0.0
-        for g in list(ws):
-            if g in legs: tot += ws[g] * give; ws[g] *= (1 - give)
-        ws[pel] = ws.get(pel, 0.0) + tot
-        for g, w in ws.items(): vg[g].add([v.index], w, 'REPLACE')
-        moved += 1
-    print('hem weights softened on', moved, 'vertices')
+    idx = [v.index for v in body.data.vertices if z_hem_w < v.co.z < min(zh + 0.02 * Hm, z_belt_w) and Wm[v.index, lower].sum() > 0.6]
+    if idx:
+        W0 = Wm[idx].copy()   # the plain heat weights, for shoes / stockings / buttocks
+        zv = np.array([body.data.vertices[i].co.z for i in idx])
+        give = 0.25 + 0.45 * np.clip((zv - za) / max(zk - za, 1e-6), 0, 1)
+        for side in ('l', 'r'):
+            c, t = gid.get('calf_' + side), gid.get('thigh_' + side)
+            if c is not None and t is not None:
+                Wm[idx, t] += give * Wm[idx, c]; Wm[idx, c] *= (1 - give)
+        pts = np.array([tuple(body.data.vertices[i].co) for i in idx]) * np.array([1.0, 1.0, 4.0])
+        kd2 = KDTree(len(idx))
+        for k, q in enumerate(pts): kd2.insert(q, k)
+        kd2.balance()
+        R = 0.09 * Hm
+        rk = 0.55 + 0.45 * np.clip((zv - za) / max(zk - za, 1e-6), 0, 1)
+        for _ in range(2):
+            sub = Wm[idx].copy()
+            for k, q in enumerate(pts):
+                nb = [j for _, j, _ in kd2.find_range(q, R * rk[k])]
+                Wm[idx[k]] = sub[nb].mean(axis=0)
+        pel = gid.get('pelvis')
+        if pel is not None:
+            z = np.array([body.data.vertices[i].co.z for i in idx]); f = np.clip((z - (zh - 0.08 * Hm)) / (0.1 * Hm), 0, 1) * 0.5
+            Wm[idx] *= (1 - f)[:, None]; Wm[idx, pel] += f
+        Wm[idx] /= np.maximum(Wm[idx].sum(axis=1, keepdims=True), 1e-6)
+        segc = [(arm.matrix_world @ arm.data.bones[b + x].head_local, arm.matrix_world @ arm.data.bones[b + x].tail_local) for b in ('calf_', 'thigh_') for x in ('l', 'r')]
+        for k, i in enumerate(idx):
+            co = body.data.vertices[i].co
+            if co.z > zh - 0.05 * Hm and co.y > pel_y + 0.01 * Hm:
+                seat = ramp(co.z - (zh - 0.05 * Hm), 0.035 * Hm) * ramp(co.y - (pel_y + 0.01 * Hm), 0.03 * Hm)
+                Wm[i] = (1.0 - seat) * Wm[i] + seat * W0[k]
+            if not is_long_robe:
+                up = min(1.0, max(0.0, (zk + 0.12 * Hm - co.z) / (0.06 * Hm)))
+                if up > 0:
+                    d = min((co - (h + (t - h) * min(1, max(0, intersect_point_line(co, h, t)[1])))).length for h, t in segc)
+                    m = 1 - up * (1 - min(1.0, max(0.0, (d - 0.060 * Hm) / (0.025 * Hm))))
+                    Wm[i] = m * Wm[i] + (1 - m) * W0[k]
+        for i in idx:
+            for gi, w in enumerate(Wm[i]):
+                if w > 1e-3: vg[gi].add([i], float(w), 'REPLACE')
+                else: vg[gi].remove([i])
+        print('robe weights blended on', len(idx), 'vertices')
 # --- face and beard follow the head: the jaw sits at the Head bone's base, so heat weights split the mouth and chin with
 # the neck, and a long beard/close cowl hugs clavicle_l/r; when the head turns, the lower face then skews sideways.
 Mw = arm.matrix_world; hz = (Mw @ arm.data.bones['Head'].head_local).z; ny = (Mw @ arm.data.bones['neck_01'].head_local).y

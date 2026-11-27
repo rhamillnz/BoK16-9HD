@@ -1,0 +1,103 @@
+{
+  "pug": {
+    "legs": "long_robe",
+    "upper": "none",
+    "hem": 0.032,
+    "belt": 0.54,
+    "cloak": false,
+    "locked": false,
+    "notes": "Full-length belted black robe in one continuous tube from cord belt (0.54H) to ankles (0.032H), sandals below; short hooded shoulder cowl (~0.73H, not a back cloak)."
+  },
+  "patrus": {
+    "legs": "long_robe",
+    "upper": "none",
+    "hem": 0.075,
+    "belt": 0.52,
+    "cloak": false,
+    "locked": false,
+    "notes": "Full-length belted off-white robe in one tube from belt/pouches (0.52H) to 0.075H above ankle boots; no cloak."
+  },
+  "farmwife": {
+    "legs": "long_robe",
+    "upper": "apron",
+    "hem": 0.072,
+    "apron_hem": 0.24,
+    "belt": 0.58,
+    "cloak": false,
+    "locked": false,
+    "notes": "Full-length brown skirt from waist (0.58H) to 0.072H above laced boots, with cream front apron panel from waist to 0.24H; short knotted shoulder shawl (~0.65H, not a back cloak)."
+  },
+  "farmgirl": {
+    "legs": "dress_short",
+    "upper": "apron",
+    "hem": 0.20,
+    "apron_hem": 0.26,
+    "belt": 0.58,
+    "cloak": false,
+    "locked": true,
+    "notes": "LOCKED reference rig: ragged knee/upper-calf dress ending at 0.20H with front apron (~0.26H) and exposed round stockings/boots below 0.20H; knotted triangular shoulder shawl (~0.48H)."
+  },
+  "locklear": {
+    "legs": "trousers",
+    "upper": "tunic",
+    "hem": 0.44,
+    "belt": 0.54,
+    "cloak": false,
+    "locked": false,
+    "notes": "Separate brown leather trousers and boots; short blue gambeson skirt below belt (0.54H) ending high on upper thigh at 0.44H; no cloak."
+  },
+  "james": {
+    "legs": "trousers",
+    "upper": "tunic",
+    "hem": 0.39,
+    "belt": 0.52,
+    "cloak": false,
+    "locked": false,
+    "notes": "Separate black leather trousers and cuffed boots; short black tunic skirt below double belt/pouches (0.52H) ending at 0.39H; no cloak."
+  },
+  "gorath": {
+    "legs": "trousers",
+    "upper": "coat_split",
+    "hem": 0.31,
+    "belt": 0.53,
+    "cloak": false,
+    "locked": false,
+    "notes": "Separate black trousers and tall knee-cuffed boots; long armored leather coat from belt (0.53H) to above-knee hem (0.31H), split open down center-front between the legs with continuous back tail; no cloak."
+  },
+  "owyn": {
+    "legs": "trousers",
+    "upper": "tunic",
+    "hem": 0.43,
+    "belt": 0.54,
+    "cloak": false,
+    "locked": false,
+    "notes": "Separate brown baggy trousers and boots; short tan/blue-trimmed tunic below belt/pouch (0.54H) ending on upper thigh at 0.43H; no cloak."
+  },
+  "farmer": {
+    "legs": "trousers",
+    "upper": "tunic",
+    "hem": 0.40,
+    "belt": 0.53,
+    "cloak": false,
+    "locked": false,
+    "notes": "Separate brown trousers and boots; belted shirt tunic under open vest from rope belt (0.53H) to 0.40H; no cloak."
+  },
+  "archer": {
+    "legs": "trousers",
+    "upper": "tunic",
+    "hem": 0.39,
+    "belt": 0.53,
+    "cloak": false,
+    "locked": false,
+    "notes": "Separate brown trousers and boots; layered green/dark tunic below belt/pouch (0.53H) ending at 0.39H, with short hooded shoulder cowl (~0.72H, not a back cloak)."
+  },
+  "nighthawk": {
+    "legs": "trousers",
+    "upper": "long_tunic",
+    "hem": 0.36,
+    "belt": 0.55,
+    "cloak": false,
+    "locked": false,
+    "notes": "Separate black trousers and boots; mid-thigh black tunic from sash belt (0.55H) to 0.36H, split down center-front between the thighs with continuous back panel; hooded cowl (~0.74H, not a back cloak)."
+  }
+}

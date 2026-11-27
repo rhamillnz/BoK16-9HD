@@ -1,7 +1,8 @@
-# Add baked cloth bone chains (`cloth_*`, <= 30 extra bones) and Verlet/PBD cloth simulation with leg-capsule collision
-# to an already-rigged party-skeleton GLB, leaving all 65 standard bones' rest transforms and clip tracks unchanged.
+# Add garment-category cloth bone chains (`cloth_*`, <= 30 extra bones) and Verlet/PBD cloth simulation
+# driven explicitly by tools/bake/garments.json, keeping all 65 standard bones' rest transforms & clip tracks unchanged.
 # Usage:
 #   "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b -P tools/bake/add_cloth.py -- IN_rigged.glb OUT_cloth.glb
+import json
 import math
 import os
 import sys
@@ -11,7 +12,14 @@ from mathutils import Quaternion, Vector
 
 
 LOOP_CLIPS = {'idle', 'idle_relaxed', 'walk', 'run', 'sprint', 'block'}
-GAIT_WIND = {'walk': 0.25, 'run': 0.70, 'sprint': 1.15}
+
+GARMENTS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'garments.json')
+with open(GARMENTS_PATH, 'r', encoding='utf-8') as _gf:
+    GARMENTS = json.load(_gf)
+
+
+def _ramp(x, w):
+    return min(1.0, max(0.0, x / max(w, 1e-6)))
 
 
 def _seg_closest(p, a, b):
@@ -31,89 +39,57 @@ def _clip_base(name):
     return low.split('_')[0]
 
 
-def _detect_cloth(body, arm, Vw, zmin, Hm):
+def _common_setup(body, arm, Vw):
     M = arm.matrix_world
     TB = arm.data.bones
-    zh = (M @ TB['thigh_l'].head_local).z
-    zk = (M @ TB['calf_l'].head_local).z
-    za = (M @ TB['foot_l'].head_local).z
-
     vg = body.vertex_groups
     gid = {g.name: g.index for g in vg}
-    pel_gi = gid.get('pelvis')
     arm_g = {
         gid[n] for n in gid
         if n.startswith(('clavicle_', 'upperarm_', 'lowerarm_', 'hand_', 'thumb_', 'index_', 'middle_', 'ring_', 'pinky_'))
     }
+    lower_set = {
+        gid[n] for n in ('pelvis', 'root', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r')
+        if n in gid
+    }
+    foot_set = {gid[n] for n in ('foot_l', 'foot_r', 'ball_l', 'ball_r') if n in gid}
+    non_arm = [
+        i for i, v in enumerate(body.data.vertices)
+        if sum(e.weight for e in v.groups if e.group in arm_g) < 0.15
+    ]
+    non_arm_set = set(non_arm)
     leg_segs = [
         (M @ TB['thigh_l'].head_local, M @ TB['thigh_l'].tail_local),
         (M @ TB['thigh_r'].head_local, M @ TB['thigh_r'].tail_local),
         (M @ TB['calf_l'].head_local,  M @ TB['calf_l'].tail_local),
         (M @ TB['calf_r'].head_local,  M @ TB['calf_r'].tail_local),
     ]
-    non_arm = [
-        i for i, v in enumerate(body.data.vertices)
-        if sum(e.weight for e in v.groups if e.group in arm_g) < 0.15
-    ]
+    sx_l = 1.0 if (M @ TB['thigh_l'].head_local).x >= 0.0 else -1.0
 
-    below_k_far = 0
-    below_k_med = 0
-    for i in non_arm:
-        if za + 0.03 * Hm < Vw[i, 2] < zk:
-            pt = Vector(tuple(Vw[i]))
-            d = min((pt - _seg_closest(pt, a, b)[0]).length for a, b in leg_segs)
-            if d > 0.075 * Hm:
-                below_k_far += 1
-            if abs(pt.x) < 0.045 * Hm and d > 0.050 * Hm:
-                below_k_med += 1
-    is_robe = (below_k_far > 600 and below_k_med > 250)
-    z_top = zh - 0.045 * Hm
-    step_z = 0.02 * Hm
-    if is_robe:
-        # Scan upward from ankles so knee-length dresses (Farmgirl) stop at their real hem and never grab stockings
-        z_lo_lim = za + 0.025 * Hm
-        zq = za + 0.025 * Hm
-        while zq <= zh - 0.12 * Hm:
-            far_b = [
-                i for i in non_arm
-                if zq <= Vw[i, 2] < zq + step_z
-                and min((Vector(tuple(Vw[i])) - _seg_closest(Vector(tuple(Vw[i])), a, b)[0]).length for a, b in leg_segs) > 0.072 * Hm
-            ]
-            if len(far_b) >= 35:
-                z_lo_lim = zq
-                break
-            zq += step_z
-        full_robe = z_lo_lim < za + 0.075 * Hm
-    else:
-        # Find where the tunic/coat hem actually ends above the knee (so trousers below the hem are never pulled)
-        full_robe = False
-        z_lo_lim = z_top - 0.06 * Hm
-        zq = z_top - step_z
-        while zq >= zk - 0.01 * Hm:
-            far_b = [
-                i for i in non_arm
-                if zq <= Vw[i, 2] < zq + step_z
-                and min((Vector(tuple(Vw[i])) - _seg_closest(Vector(tuple(Vw[i])), a, b)[0]).length for a, b in leg_segs) > 0.068 * Hm
-            ]
-            if len(far_b) >= 25:
-                z_lo_lim = zq
-            else:
-                break
-            zq -= step_z
+    adj = [[] for _ in range(len(Vw))]
+    for poly in body.data.polygons:
+        vs = list(poly.vertices)
+        for a_v, b_v in zip(vs, vs[1:] + vs[:1]):
+            if b_v not in adj[a_v]:
+                adj[a_v].append(b_v)
+            if a_v not in adj[b_v]:
+                adj[b_v].append(a_v)
 
-    cloth_eval_idx = [
-        i for i in non_arm
-        if z_lo_lim < Vw[i, 2] < z_top
-        and min((Vector(tuple(Vw[i])) - _seg_closest(Vector(tuple(Vw[i])), a, b)[0]).length for a, b in leg_segs) > 0.058 * Hm
-    ]
-    return is_robe, full_robe, z_top, z_lo_lim, zh, zk, za, leg_segs, non_arm, cloth_eval_idx
+    return {
+        'arm_g': arm_g,
+        'lower_set': lower_set,
+        'foot_set': foot_set,
+        'non_arm': non_arm,
+        'non_arm_set': non_arm_set,
+        'leg_segs': leg_segs,
+        'sx_l': sx_l,
+        'adj': adj,
+    }
 
 
-def _build_chains_and_weights(arm, body, Vw, Hm, is_robe, full_robe, z_top, z_lo_lim, zh, zk, za, leg_segs, non_arm, cloth_eval_idx):
+def _center_fn(arm, Vw, Hm, non_arm, z_lo, z_hi):
     M = arm.matrix_world
-    IW = M.inverted()
-    TB = arm.data.bones
-    pel_y = (M @ TB['pelvis'].head_local).y
+    pel_y = (M @ arm.data.bones['pelvis'].head_local).y
 
     def center_at_z(zq):
         pts = Vw[[i for i in non_arm if abs(Vw[i, 2] - zq) < 0.035 * Hm]]
@@ -123,191 +99,39 @@ def _build_chains_and_weights(arm, body, Vw, Hm, is_robe, full_robe, z_top, z_lo
             return Vector((cx, cy))
         return Vector((0.0, pel_y))
 
-    n_chain = 10 if is_robe else 8
-    n_seg = 3 if (is_robe or (z_top - z_lo_lim) > 0.13 * Hm) else 2
-    if n_chain * n_seg > 30:
-        n_chain = 8  # keeps extra bones <= 24 (<= 30 budget even with optional cloak)
-
-    c_mid = center_at_z(0.5 * (z_top + z_lo_lim))
-    thetas = [k * (2.0 * math.pi / n_chain) for k in range(n_chain)]
-    u_dirs = [Vector((math.sin(th), -math.cos(th), 0.0)) for th in thetas]
-
-    raw_zbot = []
-    for k, th in enumerate(thetas):
-        zs_k = [
-            Vw[i, 2] for i in cloth_eval_idx
-            if abs(((math.atan2(Vw[i, 0] - c_mid.x, -(Vw[i, 1] - c_mid.y)) - th + math.pi) % (2.0 * math.pi)) - math.pi) < (math.pi / n_chain) * 1.3
-        ]
-        raw_zbot.append(float(np.percentile(zs_k, 5)) if len(zs_k) >= 6 else ((z_lo_lim + 0.02 * Hm) if is_robe else (zk + 0.08 * Hm)))
-    z_bots = [
-        max(z_lo_lim, min(z_top - 0.08 * Hm, 0.25 * raw_zbot[(k - 1) % n_chain] + 0.5 * raw_zbot[k] + 0.25 * raw_zbot[(k + 1) % n_chain]))
-        for k in range(n_chain)
-    ]
-
-    pts_chain = []
-    for k, th in enumerate(thetas):
-        uk = u_dirs[k]
-        zb = z_bots[k]
-        chain_pts = []
-        prev_r = 0.09 * Hm
-        for j in range(n_seg + 1):
-            zj = z_top + (zb - z_top) * (j / n_seg)
-            cz = center_at_z(zj)
-            rs = [
-                math.hypot(Vw[i, 0] - cz.x, Vw[i, 1] - cz.y) for i in non_arm
-                if abs(Vw[i, 2] - zj) < 0.035 * Hm
-                and abs(((math.atan2(Vw[i, 0] - cz.x, -(Vw[i, 1] - cz.y)) - th + math.pi) % (2.0 * math.pi)) - math.pi) < (math.pi / n_chain) * 1.2
-            ]
-            rj = max(float(np.percentile(rs, 92)) * 1.02 if len(rs) >= 5 else prev_r, 0.075 * Hm)
-            prev_r = rj
-            chain_pts.append(Vector((cz.x + uk.x * rj, cz.y + uk.y * rj, zj)))
-        pts_chain.append(chain_pts)
-
-    for o in bpy.context.selected_objects:
-        o.select_set(False)
-    bpy.context.view_layer.objects.active = arm
-    arm.select_set(True)
-    bpy.ops.object.mode_set(mode='EDIT')
-    eb = arm.data.edit_bones
-    cloth_names = []
-    for k in range(n_chain):
-        uk = u_dirs[k]
-        for j in range(n_seg):
-            bn = f'cloth_skirt_{k}_{j}'
-            b = eb.new(bn)
-            b.head = IW @ pts_chain[k][j]
-            b.tail = IW @ pts_chain[k][j + 1]
-            b.parent = eb['pelvis'] if j == 0 else eb[f'cloth_skirt_{k}_{j - 1}']
-            b.use_connect = (j > 0)
-            b.use_deform = True
-            b.align_roll(IW.to_3x3() @ uk)
-            cloth_names.append(bn)
-    bpy.ops.object.mode_set(mode='OBJECT')
-
-    vg = body.vertex_groups
-    for bn in cloth_names:
-        if vg.get(bn) is None:
-            vg.new(name=bn)
-    gid = {g.name: g.index for g in vg}
-    lower_set = {
-        gid[n] for n in ('pelvis', 'root', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r')
-        if n in gid
-    }
-    foot_set = {gid[n] for n in ('foot_l', 'foot_r', 'ball_l', 'ball_r') if n in gid}
-    pel_gi = gid['pelvis']
-
-    z_grid = np.linspace(z_lo_lim - 0.02 * Hm, z_top + 0.02 * Hm, 16)
+    z_grid = np.linspace(z_lo - 0.02 * Hm, z_hi + 0.02 * Hm, 16)
     c_grid = [center_at_z(float(zg)) for zg in z_grid]
 
     def fast_center(zq):
         idx = min(len(z_grid) - 1, max(0, int(round((zq - z_grid[0]) / max(z_grid[-1] - z_grid[0], 1e-5) * (len(z_grid) - 1)))))
         return c_grid[idx]
 
-    eff_map = {}
-    ws_map = {}
-    for i in non_arm:
-        co = Vector(tuple(Vw[i]))
-        if not (z_lo_lim <= co.z < z_top):
-            continue
-        ws = {e.group: e.weight for e in body.data.vertices[i].groups if e.weight > 1e-5}
-        if sum(w for g, w in ws.items() if g in lower_set) < 0.4:
-            continue
-        if sum(w for g, w in ws.items() if g in foot_set) > (0.42 if full_robe else 0.12):
-            continue
-        d_leg = min((co - _seg_closest(co, a, b)[0]).length for a, b in leg_segs)
-        if is_robe and full_robe:
-            # Long robes (Pug, Patrus, Farmwife): smooth fade above boot cuffs, shielding inner ankle/boot verts
-            ankle_fade = min(1.0, max(0.0, (co.z - (z_lo_lim + 0.004 * Hm)) / (0.028 * Hm)))
-            boot_clr = min(1.0, max(0.0, (d_leg - 0.045 * Hm) / (0.018 * Hm)))
-            c_share = ankle_fade * ((0.25 + 0.75 * boot_clr) if co.z < z_lo_lim + 0.045 * Hm else 1.0)
-        elif is_robe:
-            # Shorter knee-length dress (Farmgirl): keep calves/stockings inside skirt 100% on leg bones
-            hem_fade = min(1.0, max(0.0, (co.z - z_lo_lim) / (0.025 * Hm)))
-            c_share = hem_fade * min(1.0, max(0.0, (d_leg - 0.052 * Hm) / (0.042 * Hm)))
-        else:
-            # Tunics/coats: preserve tight trousers/buttocks; smooth fade into coat tails so inner hem never splits across a knee
-            w_pel = ws.get(pel_gi, 0.0)
-            c_share = min(1.0, max(0.0, (d_leg - 0.060 * Hm) / (0.024 * Hm))) * min(1.0, (w_pel + 0.06) / 0.22)
-        if c_share <= 0.01:
-            continue
-        belt_fade = min(1.0, max(0.0, (z_top - co.z) / (0.040 * Hm)))
-        eff = c_share * belt_fade
-        if eff > 0.01:
-            eff_map[i] = eff
-            ws_map[i] = ws
+    return center_at_z, fast_center
 
-    # Topological 1-ring smoothing of eff across adjacent cloth-band vertices prevents sharp tearing cliffs on hems/split coats
-    adj = [[] for _ in range(len(Vw))]
-    for poly in body.data.polygons:
-        vs = list(poly.vertices)
-        for a_v, b_v in zip(vs, vs[1:] + vs[:1]):
-            if b_v not in adj[a_v]:
-                adj[a_v].append(b_v)
-            if a_v not in adj[b_v]:
-                adj[b_v].append(a_v)
-    if eff_map:
-        cand_set = {i for i in non_arm if z_lo_lim - 0.015 * Hm <= Vw[i, 2] < z_top + 0.015 * Hm}
-        n_smooth = 4 if (is_robe and not full_robe) else 2
-        for _ in range(n_smooth):
-            nxt = dict(eff_map)
-            for i in cand_set:
-                nbs = [eff_map.get(j, 0.0) for j in adj[i] if j in cand_set]
-                if nbs:
-                    sm_e = 0.55 * eff_map.get(i, 0.0) + 0.45 * (sum(nbs) / len(nbs))
-                    if sm_e > 0.02:
-                        nxt[i] = sm_e
-            eff_map = nxt
-        max_fw = 0.42 if full_robe else 0.15
-        for i in list(eff_map):
-            if i not in ws_map:
-                ws = {e.group: e.weight for e in body.data.vertices[i].groups if e.weight > 1e-5}
-                if sum(w for g, w in ws.items() if g in lower_set) >= 0.4 and sum(w for g, w in ws.items() if g in foot_set) <= max_fw:
-                    ws_map[i] = ws
-                else:
-                    eff_map.pop(i, None)
 
+def _assign_vertex_weights(body, eff_map, ws_map, lower_set, chain_w_fn):
+    vg = body.vertex_groups
     reweighted = 0
     for i, eff in eff_map.items():
         if eff <= 0.01 or i not in ws_map:
             continue
-        co = Vector(tuple(Vw[i]))
         ws = dict(ws_map[i])
-        cz = fast_center(co.z)
-        ang = math.atan2(co.x - cz.x, -(co.y - cz.y))
-        if ang < 0.0:
-            ang += 2.0 * math.pi
-        fk = ang / (2.0 * math.pi / n_chain)
-        k0 = int(math.floor(fk)) % n_chain
-        k1 = (k0 + 1) % n_chain
-        ak = fk - math.floor(fk)
-        wk1 = ak * ak * (3.0 - 2.0 * ak)
-        wk0 = 1.0 - wk1
-
-        zb_interp = wk0 * z_bots[k0] + wk1 * z_bots[k1]
-        s_h = min(1.0, max(0.0, (z_top - co.z) / max(z_top - zb_interp, 1e-4)))
-        seg_f = min(n_seg - 1.0001, max(0.0, s_h * n_seg - 0.25))
-        j0 = int(math.floor(seg_f))
-        j1 = min(n_seg - 1, j0 + 1)
-        wj1 = seg_f - j0
-        wj0 = 1.0 - wj1
-
+        alloc = chain_w_fn(i, ws)
+        if not alloc:
+            continue
         c_tot = 0.0
         for g in list(ws):
             if g in lower_set:
                 take = ws[g] * eff
                 c_tot += take
                 ws[g] -= take
-        for kk, wk in ((k0, wk0), (k1, wk1)):
-            if wk < 1e-4:
-                continue
-            if j0 == j1 or wj1 < 1e-4:
-                gi = gid[f'cloth_skirt_{kk}_{j0}']
-                ws[gi] = ws.get(gi, 0.0) + c_tot * wk
-            else:
-                gi0 = gid[f'cloth_skirt_{kk}_{j0}']
-                gi1 = gid[f'cloth_skirt_{kk}_{j1}']
-                ws[gi0] = ws.get(gi0, 0.0) + c_tot * wk * wj0
-                ws[gi1] = ws.get(gi1, 0.0) + c_tot * wk * wj1
+        if c_tot <= 1e-4:
+            continue
+        s_al = sum(alloc.values())
+        if s_al <= 1e-5:
+            continue
+        for gi, wf in alloc.items():
+            ws[gi] = ws.get(gi, 0.0) + c_tot * (wf / s_al)
         top4 = sorted([(w, g) for g, w in ws.items() if w > 1e-4], reverse=True)[:4]
         sw = sum(w for w, _ in top4)
         for g in [e.group for e in body.data.vertices[i].groups]:
@@ -315,65 +139,32 @@ def _build_chains_and_weights(arm, body, Vw, Hm, is_robe, full_robe, z_top, z_lo
         for w, g in top4:
             vg[g].add([i], w / sw, 'REPLACE')
         reweighted += 1
-
-    print(f'cloth bones: {len(cloth_names)} (robe={is_robe}, full={full_robe}, n_chain={n_chain}, n_seg={n_seg}), reweighted={reweighted}')
-    return n_chain, n_seg, u_dirs, pts_chain, cloth_names
+    return reweighted
 
 
-def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_dirs, pts_chain, cloth_names):
-    M = arm.matrix_world
-    IW = M.inverted()
-    TB = arm.data.bones
-    zmin = float(Vw[:, 2].min())
+def _smooth_eff_map(body, Vw, eff_map, ws_map, cand_set, lower_set, foot_set, adj, n_passes, max_fw):
+    if not eff_map:
+        return
+    for _ in range(n_passes):
+        nxt = dict(eff_map)
+        for i in cand_set:
+            nbs = [eff_map.get(j, 0.0) for j in adj[i] if j in cand_set]
+            if nbs:
+                sm_e = 0.55 * eff_map.get(i, 0.0) + 0.45 * (sum(nbs) / len(nbs))
+                if sm_e > 0.02:
+                    nxt[i] = sm_e
+        eff_map.clear()
+        eff_map.update(nxt)
+    for i in list(eff_map):
+        if i not in ws_map:
+            ws = {e.group: e.weight for e in body.data.vertices[i].groups if e.weight > 1e-5}
+            if sum(w for g, w in ws.items() if g in lower_set) >= 0.4 and sum(w for g, w in ws.items() if g in foot_set) <= max_fw:
+                ws_map[i] = ws
+            else:
+                eff_map.pop(i, None)
 
-    # Tapered anatomical capsules: sleek knee (no pad bulge), sufficient coat/boot heel clearance
-    if is_robe:
-        th_ra, th_rb = 0.058 * Hm, 0.048 * Hm
-        ca_ra, ca_rb = 0.048 * Hm, 0.042 * Hm
-    else:
-        th_ra, th_rb = 0.068 * Hm, 0.058 * Hm
-        ca_ra, ca_rb = 0.048 * Hm, 0.039 * Hm
-    rest_caps = [
-        (leg_segs[0][0].lerp(leg_segs[0][1], 0.12), leg_segs[0][1], th_ra, th_rb),
-        (leg_segs[1][0].lerp(leg_segs[1][1], 0.12), leg_segs[1][1], th_ra, th_rb),
-        (leg_segs[2][0], leg_segs[2][1].lerp(leg_segs[2][0], 0.10), ca_ra, ca_rb),
-        (leg_segs[3][0], leg_segs[3][1].lerp(leg_segs[3][0], 0.10), ca_ra, ca_rb),
-    ]
-    cap_radii = [(ra, rb) for _, _, ra, rb in rest_caps]
-    node_rcoll = np.zeros((n_chain, n_seg + 1, 4))
-    mid_rcoll = np.zeros((n_chain, n_seg + 1, 4))
-    for k in range(n_chain):
-        for j in range(1, n_seg + 1):
-            p_n = pts_chain[k][j]
-            p_m = 0.5 * (pts_chain[k][j - 1] + pts_chain[k][j])
-            for ci_c, (ca, cb, ra, rb) in enumerate(rest_caps):
-                qn, kn = _seg_closest(p_n, ca, cb)
-                dn = (p_n - qn).length
-                rc_n = ra * (1.0 - kn) + rb * kn
-                node_rcoll[k, j, ci_c] = max(0.0, min(dn - 0.002 * Hm, rc_n))
-                if j >= 2:
-                    qm, km = _seg_closest(p_m, ca, cb)
-                    dm = (p_m - qm).length
-                    rc_m = ra * (1.0 - km) + rb * km
-                    mid_rcoll[k, j, ci_c] = max(0.0, min(dm - 0.002 * Hm, rc_m))
 
-    rest_local = {n: TB[n].matrix_local.copy() for n in cloth_names}
-    rel_local = {n: TB[n].parent.matrix_local.inverted() @ TB[n].matrix_local for n in cloth_names}
-    pel_rest_w = M @ TB['pelvis'].matrix_local
-    pel_rest_inv = pel_rest_w.inverted()
-    rest_in_pel = [[pel_rest_inv @ pts_chain[k][j] for j in range(n_seg + 1)] for k in range(n_chain)]
-    rest_w_vecs = [[pts_chain[k][j] - pts_chain[k][j - 1] for j in range(1, n_seg + 1)] for k in range(n_chain)]
-    seg_lens = [[v.length for v in row] for row in rest_w_vecs]
-    weft_d0 = [[(pts_chain[(k + 1) % n_chain][j] - pts_chain[k][j]).length for j in range(n_seg + 1)] for k in range(n_chain)]
-
-    arm.data.pose_position = 'POSE'
-    if arm.animation_data is None:
-        arm.animation_data_create()
-    for pb in arm.pose.bones:
-        pb.rotation_mode = 'QUATERNION'
-    sc = bpy.context.scene
-    max_cone = math.radians(65.0 if is_robe else 58.0)
-
+def _hang_helper(arm, pel_rest_inv, rest_w_vecs, seg_lens):
     def hang_dirs(Mp):
         r_pel_delta = Mp.to_3x3() @ pel_rest_inv.to_3x3()
         fw = r_pel_delta @ Vector((0.0, -1.0, 0.0))
@@ -383,9 +174,9 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
         up_z = (r_pel_delta @ Vector((0.0, 0.0, 1.0))).z
         w_up = min(1.0, max(0.0, (up_z - 0.35) / 0.45))
         dirs = []
-        for k in range(n_chain):
+        for k in range(len(rest_w_vecs)):
             row = []
-            for j_idx in range(n_seg):
+            for j_idx in range(len(rest_w_vecs[k])):
                 vr = rest_w_vecs[k][j_idx]
                 vyaw = Vector((cos_y * vr.x - sin_y * vr.y, sin_y * vr.x + cos_y * vr.y, vr.z))
                 vpel = r_pel_delta @ vr
@@ -393,6 +184,848 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
                 row.append(vd)
             dirs.append(row)
         return dirs, w_up, yaw
+    return hang_dirs
+
+
+def _bake_chain_keys(arm, rest_local, rel_local, rest_in_pel, pel_rest_w, chain_names, pel_mats, rec):
+    M = arm.matrix_world
+    IW = M.inverted()
+    n_chain = len(chain_names)
+    for fi, fr_rec in enumerate(rec):
+        Mp = pel_mats[fi]
+        d_pel = Mp.to_3x3() @ pel_rest_w.to_3x3().inverted()
+        pp = IW @ Mp
+        fr, sim_grid, prev_q = fr_rec
+        for k in range(n_chain):
+            p_cur = pp
+            for j, bn in enumerate(chain_names[k]):
+                d_rest = (Mp @ rest_in_pel[k][j + 1] - Mp @ rest_in_pel[k][j]).normalized()
+                d_sim = (sim_grid[k][j + 1] - sim_grid[k][j]).normalized()
+                q_sw = d_rest.rotation_difference(d_sim)
+                rw_t = q_sw.to_matrix() @ d_pel @ (M.to_3x3() @ rest_local[bn].to_3x3())
+                ra_t = IW.to_3x3() @ rw_t
+                r_loc = (p_cur.to_3x3() @ rel_local[bn].to_3x3()).inverted() @ ra_t
+                q = r_loc.to_quaternion()
+                if bn in prev_q and prev_q[bn].dot(q) < 0.0:
+                    q.negate()
+                prev_q[bn] = q
+                pb = arm.pose.bones[bn]
+                pb.rotation_quaternion = q
+                pb.keyframe_insert('rotation_quaternion', frame=fr, group=bn)
+                p_cur = p_cur @ rel_local[bn] @ r_loc.to_4x4()
+
+
+# ---------------------------------------------------------------------------
+# CATEGORY A: Trousers + upper tunic / long_tunic / coat_split
+# ---------------------------------------------------------------------------
+def _rig_trousers_upper(arm, body, Vw, zmin, Hm, GCFG, ctx):
+    upper = GCFG['upper']
+    if upper == 'none':
+        print('trousers + none: 0 cloth bones added')
+        return
+    M = arm.matrix_world
+    IW = M.inverted()
+    TB = arm.data.bones
+    non_arm = ctx['non_arm']
+    lower_set = ctx['lower_set']
+    foot_set = ctx['foot_set']
+    adj = ctx['adj']
+    sx_l = ctx['sx_l']
+
+    hem_f = float(GCFG['hem'])
+    belt_f = float(GCFG.get('belt', 0.53))
+    is_split = upper in ('long_tunic', 'coat_split')
+    is_short = (upper == 'tunic')
+
+    z_hem = zmin + hem_f * Hm
+    z_top = zmin + (belt_f - 0.015) * Hm
+    z_hard_lo = z_hem + 0.003 * Hm
+    if z_top - z_hard_lo < 0.04 * Hm:
+        print(f'trousers + {upper}: hem too close to belt, 0 cloth bones added')
+        return
+
+    center_at_z, fast_center = _center_fn(arm, Vw, Hm, non_arm, z_hem, z_top)
+    c_mid = center_at_z(0.5 * (z_hem + z_top))
+    hip_y = 0.5 * ((M @ TB['thigh_l'].head_local).y + (M @ TB['thigh_r'].head_local).y)
+
+    thigh_seg = {
+        'l': (M @ TB['thigh_l'].head_local, M @ TB['thigh_l'].tail_local),
+        'r': (M @ TB['thigh_r'].head_local, M @ TB['thigh_r'].tail_local),
+    }
+
+    # Measure real trouser leg perpendicular radius around each thigh bone right below z_hem (12 angular bins per side)
+    n_bins = 12
+    r_tr = {}
+    for s in ('l', 'r'):
+        ta, tb = thigh_seg[s]
+        s_sign = 1.0 if s == 'l' else -1.0
+        bins = [[] for _ in range(n_bins)]
+        all_d = []
+        for i in non_arm:
+            if not (z_hem - 0.065 * Hm <= Vw[i, 2] < z_hem - 0.010 * Hm):
+                continue
+            if (Vw[i, 0] - c_mid.x) * sx_l * s_sign < -0.012 * Hm:
+                continue
+            pt = Vector(tuple(Vw[i]))
+            q, _ = _seg_closest(pt, ta, tb)
+            dv = pt - q
+            d = dv.length
+            phi = math.atan2(dv.x, -dv.y) % (2.0 * math.pi)
+            b = int(phi / (2.0 * math.pi / n_bins)) % n_bins
+            bins[b].append(d)
+            all_d.append(d)
+        fb = max(0.068 * Hm, float(np.median(all_d)) if all_d else 0.068 * Hm)
+        r_tr[s] = [max(0.060 * Hm, float(np.percentile(bins[b], 95))) if len(bins[b]) >= 4 else fb for b in range(n_bins)]
+
+    # Measure front outer shell radius for coat_split / long_tunic so front inner-thigh crotch vertices are excluded
+    r_shell_front = 0.0
+    if is_split:
+        fr_rs = []
+        for i in non_arm:
+            if z_hem + 0.01 * Hm <= Vw[i, 2] < z_top - 0.03 * Hm and Vw[i, 1] < c_mid.y:
+                ang = abs(math.atan2(Vw[i, 0] - c_mid.x, -(Vw[i, 1] - c_mid.y)))
+                if ang > math.radians(28.0):
+                    fr_rs.append(math.hypot(Vw[i, 0] - c_mid.x, Vw[i, 1] - c_mid.y))
+        r_shell_front = float(np.median(fr_rs)) if fr_rs else 0.14 * Hm
+
+    pad_r = 0.003 * Hm if is_short else 0.006 * Hm
+    rad_span = 0.014 * Hm if is_short else 0.018 * Hm
+
+    def thigh_clearance(pt):
+        s = 'l' if (pt.x - c_mid.x) * sx_l >= 0.0 else 'r'
+        ta, tb = thigh_seg[s]
+        q, _ = _seg_closest(pt, ta, tb)
+        dv = pt - q
+        phi = math.atan2(dv.x, -dv.y) % (2.0 * math.pi)
+        b = int(phi / (2.0 * math.pi / n_bins)) % n_bins
+        clr_s = dv.length - r_tr[s][b]
+        other = 'r' if s == 'l' else 'l'
+        to_a, to_b = thigh_seg[other]
+        qo, _ = _seg_closest(pt, to_a, to_b)
+        dvo = pt - qo
+        phio = math.atan2(dvo.x, -dvo.y) % (2.0 * math.pi)
+        bo = int(phio / (2.0 * math.pi / n_bins)) % n_bins
+        clr_o = dvo.length - r_tr[other][bo]
+        return min(clr_s, clr_o)
+
+    eff_map = {}
+    ws_map = {}
+    cand_set = set()
+    for i in non_arm:
+        co = Vector(tuple(Vw[i]))
+        if not (z_hard_lo < co.z < z_top):
+            continue
+        clr = thigh_clearance(co)
+        if clr <= pad_r:
+            continue
+        if is_split and co.y < hip_y + 0.02 * Hm and abs(co.x - c_mid.x) < 0.040 * Hm:
+            cz = fast_center(co.z)
+            if math.hypot(co.x - cz.x, co.y - cz.y) < 0.80 * r_shell_front:
+                continue
+        ws = {e.group: e.weight for e in body.data.vertices[i].groups if e.weight > 1e-5}
+        if sum(w for g, w in ws.items() if g in lower_set) < 0.4:
+            continue
+        if sum(w for g, w in ws.items() if g in foot_set) > 0.05:
+            continue
+        cand_set.add(i)
+        hem_fade = _ramp(co.z - z_hard_lo, 0.022 * Hm)
+        rad_fade = _ramp(clr - pad_r, rad_span)
+        belt_fade = _ramp(z_top - co.z, 0.038 * Hm)
+        if is_short:
+            seat_taper = 1.0 - 0.65 * _ramp(co.y - (hip_y + 0.01 * Hm), 0.04 * Hm) * _ramp(co.z - (z_top - 0.055 * Hm), 0.035 * Hm)
+            max_eff = 0.55
+        else:
+            seat_taper = 1.0
+            max_eff = 0.85
+        eff = min(max_eff, hem_fade * rad_fade * belt_fade * seat_taper)
+        if eff > 0.01:
+            eff_map[i] = eff
+            ws_map[i] = ws
+
+    # Include boundary-outer ring inside candidate band (strictly above z_hard_lo & clear of trousers) for smooth shelf transition
+    for i in non_arm:
+        if i in cand_set:
+            continue
+        co = Vector(tuple(Vw[i]))
+        if z_hard_lo < co.z < z_top and thigh_clearance(co) > pad_r - 0.002 * Hm:
+            if not (is_split and co.y < hip_y + 0.02 * Hm and abs(co.x - c_mid.x) < 0.040 * Hm and math.hypot(co.x - c_mid.x, co.y - c_mid.y) < 0.80 * r_shell_front):
+                cand_set.add(i)
+
+    _smooth_eff_map(body, Vw, eff_map, ws_map, cand_set, lower_set, foot_set, adj, n_passes=2, max_fw=0.05)
+
+    if len(eff_map) < 20:
+        print(f'trousers + {upper}: few hanging verts ({len(eff_map)}), 0 cloth bones added')
+        return
+
+    # Build 6 hip panels (fl, sl, bl on left thigh; br, sr, fr on right thigh)
+    panel_specs = [
+        ('fl', sx_l * math.radians(35.0),  'l'),
+        ('sl', sx_l * math.radians(90.0),  'l'),
+        ('bl', sx_l * math.radians(148.0), 'l'),
+        ('br', sx_l * math.radians(212.0), 'r'),
+        ('sr', sx_l * math.radians(270.0), 'r'),
+        ('fr', sx_l * math.radians(325.0), 'r'),
+    ]
+    n_chain = len(panel_specs)
+    n_seg = 1 if is_short else 2
+    thetas = [p[1] % (2.0 * math.pi) for p in panel_specs]
+    u_dirs = [Vector((math.sin(th), -math.cos(th), 0.0)) for th in thetas]
+
+    z_bot_def = z_hard_lo + 0.005 * Hm
+    pts_chain = []
+    chain_names = []
+    for k, (tag, th, _) in enumerate(panel_specs):
+        uk = u_dirs[k]
+        zs_k = [
+            Vw[i, 2] for i in eff_map
+            if abs(((math.atan2(Vw[i, 0] - c_mid.x, -(Vw[i, 1] - c_mid.y)) - th + math.pi) % (2.0 * math.pi)) - math.pi) < math.radians(35.0)
+        ]
+        zb = max(z_bot_def, min(z_top - 0.04 * Hm, float(np.percentile(zs_k, 5)) if len(zs_k) >= 4 else z_bot_def))
+        row = []
+        prev_r = 0.11 * Hm
+        for j in range(n_seg + 1):
+            zj = z_top + (zb - z_top) * (j / n_seg)
+            cz = fast_center(zj)
+            rs = [
+                math.hypot(Vw[i, 0] - cz.x, Vw[i, 1] - cz.y) for i in eff_map
+                if abs(Vw[i, 2] - zj) < 0.035 * Hm
+                and abs(((math.atan2(Vw[i, 0] - cz.x, -(Vw[i, 1] - cz.y)) - th + math.pi) % (2.0 * math.pi)) - math.pi) < math.radians(40.0)
+            ]
+            rj = max(float(np.percentile(rs, 90)) * 1.01 if len(rs) >= 4 else prev_r, 0.08 * Hm)
+            prev_r = rj
+            row.append(Vector((cz.x + uk.x * rj, cz.y + uk.y * rj, zj)))
+        pts_chain.append(row)
+
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    bpy.context.view_layer.objects.active = arm
+    arm.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    eb = arm.data.edit_bones
+    for k, (tag, _, _) in enumerate(panel_specs):
+        uk = u_dirs[k]
+        row_names = []
+        for j in range(n_seg):
+            bn = f'cloth_panel_{tag}_{j}'
+            b = eb.new(bn)
+            b.head = IW @ pts_chain[k][j]
+            b.tail = IW @ pts_chain[k][j + 1]
+            b.parent = eb['pelvis'] if j == 0 else eb[f'cloth_panel_{tag}_{j - 1}']
+            b.use_connect = (j > 0)
+            b.use_deform = True
+            b.align_roll(IW.to_3x3() @ uk)
+            row_names.append(bn)
+        chain_names.append(row_names)
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    vg = body.vertex_groups
+    for row in chain_names:
+        for bn in row:
+            if vg.get(bn) is None:
+                vg.new(name=bn)
+    gid = {g.name: g.index for g in vg}
+
+    def ang_dist(a, b):
+        return abs(((a - b + math.pi) % (2.0 * math.pi)) - math.pi)
+
+    def chain_w_fn(i, ws):
+        co = Vector(tuple(Vw[i]))
+        cz = fast_center(co.z)
+        dx = co.x - cz.x
+        dy = co.y - cz.y
+        ang = math.atan2(dx, -dy) % (2.0 * math.pi)
+        # Never share weight across front center split for coat_split / long_tunic
+        if is_split and co.y < hip_y:
+            cand_k = (0, 1) if dx * sx_l >= 0.0 else (4, 5)
+        elif is_split:
+            cand_k = (1, 2, 3, 4)
+        else:
+            cand_k = (0, 1, 2, 3, 4, 5)
+        # Choose two closest candidate panels angularly
+        ranked = sorted(cand_k, key=lambda kk: ang_dist(ang, thetas[kk]))
+        k0 = ranked[0]
+        k1 = ranked[1]
+        d0 = ang_dist(ang, thetas[k0])
+        d1 = ang_dist(ang, thetas[k1])
+        span = max(d0 + d1, 1e-4)
+        ak = d0 / span
+        wk1 = ak * ak * (3.0 - 2.0 * ak)
+        wk0 = 1.0 - wk1
+        s_h = _ramp(z_top - co.z, z_top - z_bot_def)
+        if n_seg == 1:
+            return {gid[chain_names[k0][0]]: wk0, gid[chain_names[k1][0]]: wk1}
+        seg_f = min(n_seg - 1.0001, max(0.0, s_h * n_seg - 0.25))
+        j0 = int(math.floor(seg_f))
+        j1 = min(n_seg - 1, j0 + 1)
+        wj1 = seg_f - j0
+        wj0 = 1.0 - wj1
+        out = {}
+        for kk, wk in ((k0, wk0), (k1, wk1)):
+            if wk < 1e-4:
+                continue
+            if j0 == j1 or wj1 < 1e-4:
+                out[gid[chain_names[kk][j0]]] = out.get(gid[chain_names[kk][j0]], 0.0) + wk
+            else:
+                out[gid[chain_names[kk][j0]]] = out.get(gid[chain_names[kk][j0]], 0.0) + wk * wj0
+                out[gid[chain_names[kk][j1]]] = out.get(gid[chain_names[kk][j1]], 0.0) + wk * wj1
+        return out
+
+    rew = _assign_vertex_weights(body, eff_map, ws_map, lower_set, chain_w_fn)
+    print(f'garment trousers+{upper}: {sum(len(r) for r in chain_names)} panel bones, reweighted={rew} (z_hem={hem_f:.2f}H..z_top={belt_f - 0.015:.2f}H)')
+
+    # --- Simulate panels with directional thigh-carry + gravity trail ---
+    rest_local = {n: TB[n].matrix_local.copy() for row in chain_names for n in row}
+    rel_local = {n: TB[n].parent.matrix_local.inverted() @ TB[n].matrix_local for row in chain_names for n in row}
+    pel_rest_w = M @ TB['pelvis'].matrix_local
+    pel_rest_inv = pel_rest_w.inverted()
+    th_rest_w = {
+        'l': (M @ TB['thigh_l'].matrix_local).to_3x3(),
+        'r': (M @ TB['thigh_r'].matrix_local).to_3x3(),
+    }
+    th_rest_inv = {s: r.inverted() for s, r in th_rest_w.items()}
+    rest_in_pel = [[pel_rest_inv @ pts_chain[k][j] for j in range(n_seg + 1)] for k in range(n_chain)]
+    rest_w_vecs = [[pts_chain[k][j] - pts_chain[k][j - 1] for j in range(1, n_seg + 1)] for k in range(n_chain)]
+    seg_lens = [[v.length for v in row] for row in rest_w_vecs]
+    weft_pairs = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)] if is_split else [(k, (k + 1) % n_chain) for k in range(n_chain)]
+    weft_d0 = {(a, b): [(pts_chain[b][j] - pts_chain[a][j]).length for j in range(n_seg + 1)] for a, b in weft_pairs}
+    hang_dirs = _hang_helper(arm, pel_rest_inv, rest_w_vecs, seg_lens)
+
+    th_ra = max(r_tr['l'][0], r_tr['r'][0], 0.068 * Hm)
+    th_rb = th_ra * 0.85
+
+    arm.data.pose_position = 'POSE'
+    if arm.animation_data is None:
+        arm.animation_data_create()
+    for pb in arm.pose.bones:
+        pb.rotation_mode = 'QUATERNION'
+    sc = bpy.context.scene
+
+    gait_wind = {'walk': 0.06, 'run': 0.20, 'sprint': 0.35} if is_short else {'walk': 0.15, 'run': 0.45, 'sprint': 0.75}
+    stiff_base = 26.0 if is_short else 18.0
+    damp = 15.0 if is_short else 13.0
+    max_cone = math.radians(22.0 if is_short else 36.0)
+    min_neg_z = -0.78 if is_short else -0.60  # enforces downward drape angle (no flat shelf / no upward corner flip)
+
+    for act in sorted(bpy.data.actions, key=lambda a: a.name):
+        cname = _clip_base(act.name)
+        is_loop = cname in LOOP_CLIPS
+        arm.animation_data.action = act
+        if hasattr(arm.animation_data, 'action_slot') and act.slots:
+            arm.animation_data.action_slot = act.slots[0]
+        f0, f1 = (int(round(x)) for x in act.frame_range)
+        n_frames = f1 - f0
+
+        pel_mats = []
+        th_rots = []
+        th_caps = []
+        fwd_per_fr = []
+        for fr in range(f0, f1 + 1):
+            sc.frame_set(fr)
+            bpy.context.view_layer.update()
+            pel_mats.append((M @ arm.pose.bones['pelvis'].matrix).copy())
+            th_rots.append({
+                'l': (M.to_3x3() @ arm.pose.bones['thigh_l'].matrix.to_3x3()).copy(),
+                'r': (M.to_3x3() @ arm.pose.bones['thigh_r'].matrix.to_3x3()).copy(),
+            })
+            th_caps.append({
+                'l': (M @ arm.pose.bones['thigh_l'].head, M @ arm.pose.bones['thigh_l'].tail),
+                'r': (M @ arm.pose.bones['thigh_r'].head, M @ arm.pose.bones['thigh_r'].tail),
+            })
+            r_root = (M.to_3x3() @ arm.pose.bones['root'].matrix.to_3x3()).normalized()
+            fw = r_root @ Vector((0.0, -1.0, 0.0))
+            fw.z = 0.0
+            fwd_per_fr.append(fw.normalized() if fw.length > 1e-6 else Vector((0.0, -1.0, 0.0)))
+
+        pos = [[pel_mats[0] @ rest_in_pel[k][j] for j in range(n_seg + 1)] for k in range(n_chain)]
+        vel = [[Vector((0.0, 0.0, 0.0)) for _ in range(n_seg + 1)] for _ in range(n_chain)]
+        dt_frame = 1.0 / 24.0
+        substeps = 8
+        dt = dt_frame / substeps
+        wind_mag = gait_wind.get(cname, 0.0)
+        grav_extra = Vector((0.0, 0.0, -9.81)) * 0.20
+        vmax = 1.4 * Hm
+
+        def panel_targets(Mp, Rths):
+            hdirs, w_up, _ = hang_dirs(Mp)
+            tgts = []
+            out_xys = []
+            for k in range(n_chain):
+                side = panel_specs[k][2]
+                out_d = Mp.to_3x3() @ (pel_rest_inv.to_3x3() @ u_dirs[k])
+                out_xy = Vector((out_d.x, out_d.y, 0.0))
+                out_xy = out_xy.normalized() if out_xy.length > 1e-6 else Vector((u_dirs[k].x, u_dirs[k].y, 0.0))
+                out_xys.append(out_xy)
+                d_th = Rths[side] @ th_rest_inv[side]
+                row = []
+                for j in range(n_seg):
+                    vh = hdirs[k][j]
+                    vt = (d_th @ rest_w_vecs[k][j]).normalized()
+                    vt = (vt + out_xy * 0.09).normalized() * seg_lens[k][j]
+                    push = min(1.0, max(0.0, (vt.normalized() - vh.normalized()).dot(out_xy) / 0.30))
+                    wc = (0.20 + 0.65 * push) if is_short else (0.12 + 0.72 * push)
+                    td = vh.lerp(vt, wc).normalized() * seg_lens[k][j]
+                    row.append(td)
+                tgts.append(row)
+            return tgts, out_xys, w_up
+
+        def project_constraints(tgts, out_xys, caps_sub, w_up):
+            for _it in range(4):
+                for (ka, kb), d0s in weft_d0.items():
+                    for j in range(1, n_seg + 1):
+                        d = pos[kb][j] - pos[ka][j]
+                        l_cur = d.length
+                        l0 = d0s[j]
+                        if l_cur < 0.88 * l0 and l_cur > 1e-6:
+                            corr = d * ((0.88 * l0 - l_cur) / l_cur * 0.35)
+                            pos[ka][j] -= corr
+                            pos[kb][j] += corr
+                        elif l_cur > 1.14 * l0:
+                            corr = d * ((l_cur - 1.14 * l0) / l_cur * 0.35)
+                            pos[ka][j] += corr
+                            pos[kb][j] -= corr
+                for k in range(n_chain):
+                    side = panel_specs[k][2]
+                    ca, cb = caps_sub[side]
+                    out_xy = out_xys[k]
+                    for j in range(1, n_seg + 1):
+                        parent_p = pos[k][j - 1]
+                        p = pos[k][j]
+                        p0_c = p.copy()
+                        q, kv = _seg_closest(p, ca, cb)
+                        rc = (th_ra * (1.0 - kv) + th_rb * kv) * 0.90
+                        diff = p - q
+                        dist = diff.length
+                        if dist < rc:
+                            nrm = diff.normalized() if dist > 1e-5 else out_xy
+                            if nrm.dot(out_xy) < 0.0:
+                                nrm = (nrm - out_xy * nrm.dot(out_xy) + out_xy * 0.35).normalized()
+                            p = p + nrm * ((rc - dist) * 0.35)
+                        col_d = p - p0_c
+                        if col_d.length > 0.008 * Hm:
+                            p = p0_c + col_d.normalized() * (0.008 * Hm)
+                        td = tgts[k][j - 1].normalized()
+                        u = p - parent_p
+                        u = u.normalized() if u.length > 1e-6 else td
+                        if td.angle(u) > max_cone:
+                            q_lim = td.rotation_difference(u)
+                            u = Quaternion(q_lim.axis, max_cone) @ td
+                        if w_up > 0.70 and u.z > min_neg_z:
+                            hz_s = math.hypot(u.x, u.y)
+                            target_hz = math.sqrt(max(0.0, 1.0 - min_neg_z * min_neg_z))
+                            if hz_s > 1e-6:
+                                u = Vector((u.x * (target_hz / hz_s), u.y * (target_hz / hz_s), min_neg_z))
+                            else:
+                                u = Vector((out_xy.x * target_hz, out_xy.y * target_hz, min_neg_z))
+                        pos[k][j] = parent_p + u * seg_lens[k][j - 1]
+
+        def step_to(fi0, fi1):
+            Mp0, Mp1 = pel_mats[fi0], pel_mats[fi1]
+            c0, c1 = th_caps[fi0], th_caps[fi1]
+            r0, r1 = th_rots[fi0], th_rots[fi1]
+            wind_acc = -fwd_per_fr[fi1] * wind_mag
+            for sub in range(1, substeps + 1):
+                alpha = sub / substeps
+                Mp = Mp0.lerp(Mp1, alpha)
+                Rths = {s: r0[s].to_quaternion().slerp(r1[s].to_quaternion(), alpha).to_matrix() for s in ('l', 'r')}
+                caps_sub = {s: (c0[s][0].lerp(c1[s][0], alpha), c0[s][1].lerp(c1[s][1], alpha)) for s in ('l', 'r')}
+                tgts, out_xys, w_up = panel_targets(Mp, Rths)
+                grav_acc = grav_extra * w_up
+                vf_grid = [[Vector((0.0, 0.0, 0.0)) for _ in range(n_seg + 1)] for _ in range(n_chain)]
+                pp_grid = [[pos[k][j].copy() for j in range(n_seg + 1)] for k in range(n_chain)]
+                for k in range(n_chain):
+                    pos[k][0] = Mp @ rest_in_pel[k][0]
+                    vel[k][0] = Vector((0.0, 0.0, 0.0))
+                    pp_grid[k][0] = pos[k][0].copy()
+                    for j in range(1, n_seg + 1):
+                        target = pos[k][j - 1] + tgts[k][j - 1]
+                        kj_stiff = stiff_base * (1.0 - 0.25 * (j / n_seg))
+                        acc = grav_acc + wind_acc + (target - pos[k][j]) * kj_stiff
+                        vf = (vel[k][j] + acc * dt) * math.exp(-damp * dt)
+                        vf_grid[k][j] = vf
+                        p_pr = pos[k][j] + vf * dt
+                        pp_grid[k][j] = p_pr
+                        pos[k][j] = p_pr.copy()
+                project_constraints(tgts, out_xys, caps_sub, w_up)
+                for k in range(n_chain):
+                    for j in range(1, n_seg + 1):
+                        vf = vf_grid[k][j]
+                        corr = pos[k][j] - pp_grid[k][j]
+                        if corr.length > 1e-6:
+                            nc = corr.normalized()
+                            vn = vf.dot(nc)
+                            vn_out = (vf - nc * min(0.0, vn)) * 0.90
+                        else:
+                            vn_out = vf
+                        if vn_out.length > vmax:
+                            vn_out = vn_out.normalized() * vmax
+                        vel[k][j] = vn_out
+
+        if is_loop:
+            for _pass in range(3):
+                for fi in range(n_frames):
+                    step_to(fi, fi + 1)
+            rec = [(f0, [[p.copy() for p in r] for r in pos])]
+            for fi in range(n_frames):
+                step_to(fi, fi + 1)
+                rec.append((f0 + fi + 1, [[p.copy() for p in r] for r in pos]))
+            b_blend = min(6, max(2, n_frames // 4))
+            gap = [[rec[0][1][k][j] - rec[n_frames][1][k][j] for j in range(n_seg + 1)] for k in range(n_chain)]
+            for b_i in range(b_blend + 1):
+                idx_f = n_frames - b_blend + b_i
+                w = 0.5 * (1.0 - math.cos(math.pi * b_i / b_blend))
+                for k in range(n_chain):
+                    pos[k][0] = pel_mats[idx_f] @ rest_in_pel[k][0]
+                    for j in range(1, n_seg + 1):
+                        pos[k][j] = rec[idx_f][1][k][j] + gap[k][j] * w
+                tgts_b, ox_b, wu_b = panel_targets(pel_mats[idx_f], th_rots[idx_f])
+                project_constraints(tgts_b, ox_b, th_caps[idx_f], wu_b)
+                rec[idx_f] = (f0 + idx_f, [[p.copy() for p in r] for r in pos])
+            rec[n_frames] = (f1, [[p.copy() for p in r] for r in rec[0][1]])
+        else:
+            for _ in range(16):
+                step_to(0, 0)
+            rec = [(f0, [[p.copy() for p in r] for r in pos])]
+            for fi in range(n_frames):
+                step_to(fi, fi + 1)
+                rec.append((f0 + fi + 1, [[p.copy() for p in r] for r in pos]))
+
+        frame_rec = [(fr, grid, {}) for fr, grid in rec]
+        # Attach shared prev_q dict per bone across frames
+        pq = {}
+        frame_rec = [(fr, grid, pq) for fr, grid in rec]
+        _bake_chain_keys(arm, rest_local, rel_local, rest_in_pel, pel_rest_w, chain_names, pel_mats, frame_rec)
+
+
+# ---------------------------------------------------------------------------
+# CATEGORY B: long_robe / dress_short + optional apron
+# ---------------------------------------------------------------------------
+def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
+    M = arm.matrix_world
+    IW = M.inverted()
+    TB = arm.data.bones
+    non_arm = ctx['non_arm']
+    lower_set = ctx['lower_set']
+    foot_set = ctx['foot_set']
+    leg_segs = ctx['leg_segs']
+    adj = ctx['adj']
+    sx_l = ctx['sx_l']
+
+    is_long_robe = (GCFG['legs'] == 'long_robe')
+    has_apron = (GCFG['upper'] == 'apron')
+    hem_f = float(GCFG['hem'])
+    belt_f = float(GCFG.get('belt', 0.54))
+    z_hem = zmin + hem_f * Hm
+    z_top = zmin + (belt_f - 0.020) * Hm
+    z_hard_lo = z_hem + (-0.001 if is_long_robe else 0.003) * Hm
+    z_apron = zmin + float(GCFG.get('apron_hem', hem_f)) * Hm
+
+    if is_long_robe:
+        vg_pre = body.vertex_groups
+        gid_pre = {g.name: g.index for g in vg_pre}
+        for tl_n, cl_n in (('thigh_l', 'calf_l'), ('thigh_r', 'calf_r')):
+            if tl_n not in gid_pre or cl_n not in gid_pre:
+                continue
+            ti, ci = gid_pre[tl_n], gid_pre[cl_n]
+            for i in non_arm:
+                if Vw[i, 2] < zmin + 0.20 * Hm:
+                    t_strip = 1.0 - _ramp(Vw[i, 2] - (zmin + 0.13 * Hm), 0.07 * Hm)
+                    if t_strip <= 1e-4:
+                        continue
+                    ws_i = {e.group: e.weight for e in body.data.vertices[i].groups}
+                    wt = ws_i.get(ti, 0.0)
+                    if wt > 1e-4:
+                        mv = wt * t_strip
+                        vg_pre[ti].add([i], wt - mv, 'REPLACE')
+                        vg_pre[ci].add([i], ws_i.get(ci, 0.0) + mv, 'REPLACE')
+
+    center_at_z, fast_center = _center_fn(arm, Vw, Hm, non_arm, z_hem, z_top)
+    c_mid = center_at_z(0.5 * (z_hem + z_top))
+    shoe_segs = []
+    for _s in ('l', 'r'):
+        _fh = M @ TB[f'foot_{_s}'].head_local
+        _bt = M @ TB[f'ball_{_s}'].tail_local
+        _heel = Vector((_fh.x, _fh.y + 0.032 * Hm, zmin + 0.016 * Hm))
+        _toe = Vector((_bt.x, _bt.y - 0.018 * Hm, zmin + 0.016 * Hm))
+        shoe_segs.extend([(_heel, _toe), (_heel, _fh)])
+
+    eff_map = {}
+    ws_map = {}
+    max_fw = 0.92 if is_long_robe else 0.12
+    for i in non_arm:
+        co = Vector(tuple(Vw[i]))
+        if not (z_hard_lo < co.z < z_top):
+            continue
+        ws = {e.group: e.weight for e in body.data.vertices[i].groups if e.weight > 1e-5}
+        if sum(w for g, w in ws.items() if g in lower_set) < 0.4:
+            continue
+        if sum(w for g, w in ws.items() if g in foot_set) > max_fw:
+            continue
+        d_leg = min((co - _seg_closest(co, a, b)[0]).length for a, b in leg_segs)
+        if is_long_robe:
+            cz = fast_center(co.z)
+            d_shoe = min((co - _seg_closest(co, sa, sb)[0]).length for sa, sb in shoe_segs)
+            on_boot_cuff = (abs(co.x - cz.x) > 0.036 * Hm) and (d_shoe < 0.058 * Hm)
+            if on_boot_cuff:
+                c_share = _ramp(co.z - z_hard_lo, 0.042 * Hm) * (0.30 + 0.70 * _ramp(d_shoe - 0.034 * Hm, 0.024 * Hm))
+            else:
+                c_share = _ramp(co.z - z_hard_lo, 0.014 * Hm)
+        else:
+            hem_fade = _ramp(co.z - z_hard_lo, 0.025 * Hm)
+            c_share = hem_fade * _ramp(d_leg - 0.052 * Hm, 0.042 * Hm)
+        belt_fade = _ramp(z_top - co.z, 0.032 * Hm)
+        eff = c_share * belt_fade
+        if eff > 0.01:
+            eff_map[i] = eff
+            ws_map[i] = ws
+
+    cand_set = {i for i in non_arm if z_hard_lo < Vw[i, 2] < z_top}
+    _smooth_eff_map(body, Vw, eff_map, ws_map, cand_set, lower_set, foot_set, adj, n_passes=4, max_fw=max_fw)
+
+    n_robe = 8
+    n_seg = 3
+    thetas = [k * (2.0 * math.pi / n_robe) for k in range(n_robe)]
+    u_dirs = [Vector((math.sin(th), -math.cos(th), 0.0)) for th in thetas]
+
+    raw_zbot = []
+    for k, th in enumerate(thetas):
+        zs_k = [
+            Vw[i, 2] for i in eff_map
+            if abs(((math.atan2(Vw[i, 0] - c_mid.x, -(Vw[i, 1] - c_mid.y)) - th + math.pi) % (2.0 * math.pi)) - math.pi) < (math.pi / n_robe) * 1.3
+        ]
+        raw_zbot.append(float(np.percentile(zs_k, 5)) if len(zs_k) >= 6 else (z_hem + 0.015 * Hm))
+    z_bots = [
+        max(z_hem, min(z_top - 0.10 * Hm, 0.25 * raw_zbot[(k - 1) % n_robe] + 0.5 * raw_zbot[k] + 0.25 * raw_zbot[(k + 1) % n_robe]))
+        for k in range(n_robe)
+    ]
+
+    pts_robe = []
+    for k, th in enumerate(thetas):
+        uk = u_dirs[k]
+        zb = z_bots[k]
+        row = []
+        prev_r = 0.11 * Hm
+        for j in range(n_seg + 1):
+            zj = z_top + (zb - z_top) * (j / n_seg)
+            cz = fast_center(zj)
+            rs = [
+                math.hypot(Vw[i, 0] - cz.x, Vw[i, 1] - cz.y) for i in non_arm
+                if abs(Vw[i, 2] - zj) < 0.035 * Hm
+                and abs(((math.atan2(Vw[i, 0] - cz.x, -(Vw[i, 1] - cz.y)) - th + math.pi) % (2.0 * math.pi)) - math.pi) < (math.pi / n_robe) * 1.2
+            ]
+            rj = max(float(np.percentile(rs, 92)) * 1.02 if len(rs) >= 5 else prev_r, 0.08 * Hm)
+            prev_r = rj
+            row.append(Vector((cz.x + uk.x * rj, cz.y + uk.y * rj, zj)))
+        pts_robe.append(row)
+
+    # Optional apron (2 chains of 2 segments = 4 bones -> 24 + 4 = 28 <= 30 total extra bones)
+    pts_apron = []
+    apron_dirs = []
+    apron_tags = [('l', sx_l * math.radians(18.0)), ('r', -sx_l * math.radians(18.0))]
+    if has_apron:
+        for tag, th in apron_tags:
+            uk = Vector((math.sin(th), -math.cos(th), 0.0))
+            apron_dirs.append(uk)
+            row = []
+            prev_r = 0.13 * Hm
+            for j in range(3):
+                zj = z_top + (z_apron - z_top) * (j / 2.0)
+                cz = fast_center(zj)
+                rs = [
+                    math.hypot(Vw[i, 0] - cz.x, Vw[i, 1] - cz.y) for i in non_arm
+                    if abs(Vw[i, 2] - zj) < 0.035 * Hm
+                    and abs(((math.atan2(Vw[i, 0] - cz.x, -(Vw[i, 1] - cz.y)) - th + math.pi) % (2.0 * math.pi)) - math.pi) < math.radians(22.0)
+                ]
+                rj = (max(float(np.percentile(rs, 95)) if len(rs) >= 4 else prev_r, 0.09 * Hm)) + 0.008 * Hm
+                prev_r = rj
+                row.append(Vector((cz.x + uk.x * rj, cz.y + uk.y * rj, zj)))
+            pts_apron.append(row)
+
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    bpy.context.view_layer.objects.active = arm
+    arm.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    eb = arm.data.edit_bones
+    robe_names = []
+    for k in range(n_robe):
+        uk = u_dirs[k]
+        row_n = []
+        for j in range(n_seg):
+            bn = f'cloth_robe_{k}_{j}'
+            b = eb.new(bn)
+            b.head = IW @ pts_robe[k][j]
+            b.tail = IW @ pts_robe[k][j + 1]
+            b.parent = eb['pelvis'] if j == 0 else eb[f'cloth_robe_{k}_{j - 1}']
+            b.use_connect = (j > 0)
+            b.use_deform = True
+            b.align_roll(IW.to_3x3() @ uk)
+            row_n.append(bn)
+        robe_names.append(row_n)
+    apron_names = []
+    if has_apron:
+        for ai, (tag, _) in enumerate(apron_tags):
+            uk = apron_dirs[ai]
+            row_n = []
+            for j in range(2):
+                bn = f'cloth_apron_{tag}_{j}'
+                b = eb.new(bn)
+                b.head = IW @ pts_apron[ai][j]
+                b.tail = IW @ pts_apron[ai][j + 1]
+                b.parent = eb['pelvis'] if j == 0 else eb[f'cloth_apron_{tag}_{j - 1}']
+                b.use_connect = (j > 0)
+                b.use_deform = True
+                b.align_roll(IW.to_3x3() @ uk)
+                row_n.append(bn)
+            apron_names.append(row_n)
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    vg = body.vertex_groups
+    for row in robe_names + apron_names:
+        for bn in row:
+            if vg.get(bn) is None:
+                vg.new(name=bn)
+    gid = {g.name: g.index for g in vg}
+
+    def chain_w_fn(i, ws):
+        co = Vector(tuple(Vw[i]))
+        cz = fast_center(co.z)
+        ang = math.atan2(co.x - cz.x, -(co.y - cz.y)) % (2.0 * math.pi)
+        fk = ang / (2.0 * math.pi / n_robe)
+        k0 = int(math.floor(fk)) % n_robe
+        k1 = (k0 + 1) % n_robe
+        ak = fk - math.floor(fk)
+        wk1 = ak * ak * (3.0 - 2.0 * ak)
+        wk0 = 1.0 - wk1
+        zb_interp = wk0 * z_bots[k0] + wk1 * z_bots[k1]
+        s_h = min(1.0, max(0.0, (z_top - co.z) / max(z_top - zb_interp, 1e-4)))
+        seg_f = min(n_seg - 1.0001, max(0.0, s_h * n_seg - 0.25))
+        j0 = int(math.floor(seg_f))
+        j1 = min(n_seg - 1, j0 + 1)
+        wj1 = seg_f - j0
+        wj0 = 1.0 - wj1
+        out = {}
+        for kk, wk in ((k0, wk0), (k1, wk1)):
+            if wk < 1e-4:
+                continue
+            if j0 == j1 or wj1 < 1e-4:
+                out[gid[robe_names[kk][j0]]] = out.get(gid[robe_names[kk][j0]], 0.0) + wk
+            else:
+                out[gid[robe_names[kk][j0]]] = out.get(gid[robe_names[kk][j0]], 0.0) + wk * wj0
+                out[gid[robe_names[kk][j1]]] = out.get(gid[robe_names[kk][j1]], 0.0) + wk * wj1
+        if has_apron and co.z > z_apron + 0.005 * Hm:
+            ang_s = ((ang + math.pi) % (2.0 * math.pi)) - math.pi
+            if abs(ang_s) < math.radians(38.0):
+                ap_share = (
+                    0.50
+                    * _ramp(co.z - (z_apron + 0.005 * Hm), 0.040 * Hm)
+                    * _ramp(math.radians(38.0) - abs(ang_s), math.radians(16.0))
+                )
+                if ap_share > 0.02:
+                    for g_r in list(out):
+                        out[g_r] *= (1.0 - ap_share)
+                    wl = 0.5 + 0.5 * max(-1.0, min(1.0, ang_s / math.radians(18.0)))
+                    wr = 1.0 - wl
+                    sh_a = _ramp(z_top - co.z, max(z_top - z_apron, 1e-4))
+                    aj0 = 0 if sh_a < 0.5 else 1
+                    aj1 = 1
+                    aw1 = min(1.0, max(0.0, (sh_a - 0.25) / 0.5)) if aj0 == 0 else 1.0
+                    aw0 = 1.0 - aw1
+                    for ai, wa in ((0, wl), (1, wr)):
+                        if wa < 1e-4:
+                            continue
+                        if aj0 == aj1 or aw1 < 1e-4:
+                            out[gid[apron_names[ai][aj0]]] = out.get(gid[apron_names[ai][aj0]], 0.0) + ap_share * wa
+                        else:
+                            out[gid[apron_names[ai][aj0]]] = out.get(gid[apron_names[ai][aj0]], 0.0) + ap_share * wa * aw0
+                            out[gid[apron_names[ai][aj1]]] = out.get(gid[apron_names[ai][aj1]], 0.0) + ap_share * wa * aw1
+        return out
+
+    rew = _assign_vertex_weights(body, eff_map, ws_map, lower_set, chain_w_fn)
+    tot_b = sum(len(r) for r in robe_names) + sum(len(r) for r in apron_names)
+    print(f'garment {GCFG["legs"]}+{GCFG["upper"]}: {tot_b} robe/apron bones, reweighted={rew} (hem={hem_f:.2f}H..top={belt_f - 0.02:.2f}H)')
+
+    # --- Simulate robe (+ apron) with rest-proportional tapered leg+heel capsules ---
+    all_pts = pts_robe + pts_apron
+    all_dirs = u_dirs + apron_dirs
+    all_names = robe_names + apron_names
+    n_tot = len(all_names)
+
+    def _curtain_seg(p, ca, cb, r_vec, lat_s):
+        ca_w = ca + r_vec * ((p - ca).dot(r_vec) * (1.0 - lat_s))
+        cb_w = cb + r_vec * ((p - cb).dot(r_vec) * (1.0 - lat_s))
+        return _seg_closest(p, ca_w, cb_w)
+
+    l_side_ks = (1, 2, 3) if sx_l > 0 else (5, 6, 7)
+
+    def _caps_for_k(k):
+        if k in (0, 4) or k >= n_robe:
+            return (0, 1, 2, 3, 4, 5)
+        return (0, 2, 4) if k in l_side_ks else (1, 3, 5)
+
+    def _lat_s(k):
+        if k in (0, 4) or k >= n_robe:
+            return 0.35
+        if k in (2, 6):
+            return 0.85
+        return 0.55
+
+    rest_right = Vector((1.0, 0.0, 0.0))
+
+    # Rest-distance-proportional radii on 6 side-aware curtain capsules (thigh l/r, calf l/r, foot l/r)
+    rest_caps = [
+        (M @ TB['thigh_l'].head_local, M @ TB['thigh_l'].tail_local),
+        (M @ TB['thigh_r'].head_local, M @ TB['thigh_r'].tail_local),
+        (M @ TB['calf_l'].head_local,  M @ TB['calf_l'].tail_local),
+        (M @ TB['calf_r'].head_local,  M @ TB['calf_r'].tail_local),
+        (M @ TB['foot_l'].head_local,  (M @ TB['ball_l'].head_local).lerp(M @ TB['ball_l'].tail_local, 0.65)),
+        (M @ TB['foot_r'].head_local,  (M @ TB['ball_r'].head_local).lerp(M @ TB['ball_r'].tail_local, 0.65)),
+    ]
+    r_fracs = {1: (0.88, 0.054 * Hm, 0.084 * Hm), 2: (0.90, 0.050 * Hm, 0.076 * Hm), 3: (0.90, 0.048 * Hm, 0.070 * Hm)}
+    node_rcoll = np.zeros((n_tot, n_seg + 1, 6))
+    mid_rcoll = np.zeros((n_tot, n_seg + 1, 6))
+    for k in range(n_tot):
+        ns_k = len(all_names[k])
+        ls_k = _lat_s(k)
+        c_idxs = _caps_for_k(k)
+        for j in range(1, ns_k + 1):
+            p_n = all_pts[k][j]
+            p_m = 0.5 * (all_pts[k][j - 1] + p_n)
+            fr_m, rmin, rmax = r_fracs.get(j, (0.88, 0.048 * Hm, 0.072 * Hm))
+            for ci_c in c_idxs:
+                if ci_c >= 4 and j < 2:
+                    continue
+                ca, cb = rest_caps[ci_c]
+                q, _ = _curtain_seg(p_n, ca, cb, rest_right, ls_k)
+                dn = (p_n - q).length
+                rc = min(max(dn * 0.94, 0.050 * Hm), 0.074 * Hm) if ci_c >= 4 else min(max(dn * fr_m, rmin), rmax)
+                node_rcoll[k, j, ci_c] = min(dn - 0.002 * Hm, rc) if dn > 0.012 * Hm else 0.0
+                if j >= 2:
+                    qm, _ = _curtain_seg(p_m, ca, cb, rest_right, ls_k)
+                    dm = (p_m - qm).length
+                    rcm = min(max(dm * 0.92, 0.048 * Hm), 0.072 * Hm) if ci_c >= 4 else min(max(dm * fr_m, rmin), rmax)
+                    mid_rcoll[k, j, ci_c] = min(dm - 0.002 * Hm, rcm) if dm > 0.012 * Hm else 0.0
+
+    rest_local = {n: TB[n].matrix_local.copy() for row in all_names for n in row}
+    rel_local = {n: TB[n].parent.matrix_local.inverted() @ TB[n].matrix_local for row in all_names for n in row}
+    pel_rest_w = M @ TB['pelvis'].matrix_local
+    pel_rest_inv = pel_rest_w.inverted()
+    rest_in_pel = [[pel_rest_inv @ all_pts[k][j] for j in range(len(all_pts[k]))] for k in range(n_tot)]
+    rest_w_vecs = [[all_pts[k][j] - all_pts[k][j - 1] for j in range(1, len(all_pts[k]))] for k in range(n_tot)]
+    seg_lens = [[v.length for v in row] for row in rest_w_vecs]
+    weft_d0 = [[(pts_robe[(k + 1) % n_robe][j] - pts_robe[k][j]).length for j in range(n_seg + 1)] for k in range(n_robe)]
+    hang_dirs = _hang_helper(arm, pel_rest_inv, rest_w_vecs, seg_lens)
+
+    arm.data.pose_position = 'POSE'
+    if arm.animation_data is None:
+        arm.animation_data_create()
+    for pb in arm.pose.bones:
+        pb.rotation_mode = 'QUATERNION'
+    sc = bpy.context.scene
+
+    gait_wind = {'walk': 0.18, 'run': 0.55, 'sprint': 0.95}
+    stiff_base = 10.5
+    damp = 12.5
+    max_cone = math.radians(58.0)
 
     for act in sorted(bpy.data.actions, key=lambda a: a.name):
         cname = _clip_base(act.name)
@@ -414,124 +1047,149 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
             fw = r_root @ Vector((0.0, -1.0, 0.0))
             fw.z = 0.0
             fwd_per_fr.append(fw.normalized() if fw.length > 1e-6 else Vector((0.0, -1.0, 0.0)))
-            th_l_h = M @ arm.pose.bones['thigh_l'].head
-            th_l_t = M @ arm.pose.bones['thigh_l'].tail
-            th_r_h = M @ arm.pose.bones['thigh_r'].head
-            th_r_t = M @ arm.pose.bones['thigh_r'].tail
-            ca_l_h = M @ arm.pose.bones['calf_l'].head
-            ca_l_t = M @ arm.pose.bones['calf_l'].tail
-            ca_r_h = M @ arm.pose.bones['calf_r'].head
-            ca_r_t = M @ arm.pose.bones['calf_r'].tail
             caps_per_fr.append([
-                (th_l_h.lerp(th_l_t, 0.12), th_l_t),
-                (th_r_h.lerp(th_r_t, 0.12), th_r_t),
-                (ca_l_h, ca_l_t.lerp(ca_l_h, 0.10)),
-                (ca_r_h, ca_r_t.lerp(ca_r_h, 0.10)),
+                (M @ arm.pose.bones['thigh_l'].head, M @ arm.pose.bones['thigh_l'].tail),
+                (M @ arm.pose.bones['thigh_r'].head, M @ arm.pose.bones['thigh_r'].tail),
+                (M @ arm.pose.bones['calf_l'].head,  M @ arm.pose.bones['calf_l'].tail),
+                (M @ arm.pose.bones['calf_r'].head,  M @ arm.pose.bones['calf_r'].tail),
+                (M @ arm.pose.bones['foot_l'].head,  (M @ arm.pose.bones['ball_l'].head).lerp(M @ arm.pose.bones['ball_l'].tail, 0.65)),
+                (M @ arm.pose.bones['foot_r'].head,  (M @ arm.pose.bones['ball_r'].head).lerp(M @ arm.pose.bones['ball_r'].tail, 0.65)),
             ])
 
-        pos = [[pel_mats[0] @ rest_in_pel[k][j] for j in range(n_seg + 1)] for k in range(n_chain)]
-        vel = [[Vector((0.0, 0.0, 0.0)) for _ in range(n_seg + 1)] for _ in range(n_chain)]
+        pos = [[pel_mats[0] @ rest_in_pel[k][j] for j in range(len(rest_in_pel[k]))] for k in range(n_tot)]
+        vel = [[Vector((0.0, 0.0, 0.0)) for _ in range(len(rest_in_pel[k]))] for k in range(n_tot)]
         dt_frame = 1.0 / 24.0
         substeps = 8
         dt = dt_frame / substeps
-        wind_mag = GAIT_WIND.get(cname, 0.0)
-        stiff_base = 8.0 if is_robe else 16.0
-        damp = 9.0 if is_robe else 12.0
-        grav_extra = Vector((0.0, 0.0, -9.81)) * (0.35 if is_robe else 0.20)
-        vmax = 1.6 * Hm
+        wind_mag = gait_wind.get(cname, 0.0)
+        grav_extra = Vector((0.0, 0.0, -9.81)) * 0.35
+        vmax = 1.8 * Hm
 
-        def project_constraints(Mp, caps_sub, hdirs):
+        def project_constraints(Mp, caps_sub, hdirs, fwd_cur):
+            right_cur = Vector((-fwd_cur.y, fwd_cur.x, 0.0))
+            right_cur = right_cur.normalized() if right_cur.length > 1e-6 else Vector((1.0, 0.0, 0.0))
             for _it in range(5):
-                # Circumferential weft smoothing
                 for j in range(1, n_seg + 1):
-                    for k in range(n_chain):
-                        kn = (k + 1) % n_chain
+                    w_fac = 1.18 if j == 1 else (1.48 if j == 2 else 1.85)
+                    for k in range(n_robe):
+                        kn = (k + 1) % n_robe
                         d = pos[kn][j] - pos[k][j]
                         l_cur = d.length
                         l0 = weft_d0[k][j]
-                        if l_cur < 0.86 * l0 and l_cur > 1e-6:
-                            corr = d * ((0.86 * l0 - l_cur) / l_cur * 0.38)
+                        w_max = w_fac * l0
+                        if l_cur < 0.88 * l0 and l_cur > 1e-6:
+                            corr = d * ((0.88 * l0 - l_cur) / l_cur * 0.42)
                             pos[k][j] -= corr
                             pos[kn][j] += corr
-                        elif l_cur > 1.15 * l0:
-                            corr = d * ((l_cur - 1.15 * l0) / l_cur * 0.38)
+                        elif l_cur > w_max:
+                            corr = d * ((l_cur - w_max) / l_cur * 0.42)
                             pos[k][j] += corr
                             pos[kn][j] -= corr
-                for k in range(n_chain):
-                    out_dir = Mp.to_3x3() @ (pel_rest_inv.to_3x3() @ u_dirs[k])
-                    out_xy = Vector((out_dir.x, out_dir.y, 0.0))
-                    if out_xy.length > 1e-6:
-                        out_xy.normalize()
-                    for j in range(1, n_seg + 1):
+                for k in range(n_tot):
+                    out_d = Mp.to_3x3() @ (pel_rest_inv.to_3x3() @ all_dirs[k])
+                    out_xy = Vector((out_d.x, out_d.y, 0.0))
+                    out_xy = out_xy.normalized() if out_xy.length > 1e-6 else Vector((all_dirs[k].x, all_dirs[k].y, 0.0))
+                    ns_k = len(all_names[k])
+                    ls_k = _lat_s(k)
+                    c_idxs = _caps_for_k(k)
+                    for j in range(1, ns_k + 1):
                         parent_p = pos[k][j - 1]
                         p = pos[k][j]
-                        p_col_start = p.copy()
-                        for ci_c, (ca, cb) in enumerate(caps_sub):
+                        p0_c = p.copy()
+                        for ci_c in c_idxs:
+                            ca, cb = caps_sub[ci_c]
                             rc_n = node_rcoll[k, j, ci_c]
                             if rc_n > 0.0:
-                                q, _ = _seg_closest(p, ca, cb)
+                                q, _ = _curtain_seg(p, ca, cb, right_cur, ls_k)
                                 diff = p - q
                                 dist = diff.length
                                 if dist < rc_n:
                                     nrm = diff.normalized() if dist > 1e-5 else out_xy
+                                    nrm = nrm - right_cur * (nrm.dot(right_cur) * (1.0 - ls_k))
+                                    nrm = nrm.normalized() if nrm.length > 1e-5 else out_xy
                                     if nrm.dot(out_xy) < 0.0:
-                                        nrm = (nrm - out_xy * nrm.dot(out_xy) + out_xy * 0.30).normalized()
-                                    p = p + nrm * ((rc_n - dist) * 0.55)
+                                        nrm = (nrm - out_xy * nrm.dot(out_xy) + out_xy * 0.35).normalized()
+                                    p = p + nrm * ((rc_n - dist) * 0.65)
                             rc_m = mid_rcoll[k, j, ci_c]
                             if rc_m > 0.0:
                                 pm = 0.5 * (parent_p + p)
-                                qm, _ = _seg_closest(pm, ca, cb)
+                                qm, _ = _curtain_seg(pm, ca, cb, right_cur, ls_k)
                                 diffm = pm - qm
                                 distm = diffm.length
                                 if distm < rc_m:
                                     nrm = diffm.normalized() if distm > 1e-5 else out_xy
+                                    nrm = nrm - right_cur * (nrm.dot(right_cur) * (1.0 - ls_k))
+                                    nrm = nrm.normalized() if nrm.length > 1e-5 else out_xy
                                     if nrm.dot(out_xy) < 0.0:
-                                        nrm = (nrm - out_xy * nrm.dot(out_xy) + out_xy * 0.30).normalized()
-                                    p = p + nrm * ((rc_m - distm) * 0.45)
-                        col_d = p - p_col_start
-                        if col_d.length > 0.012 * Hm:
-                            p = p_col_start + col_d.normalized() * (0.012 * Hm)
+                                        nrm = (nrm - out_xy * nrm.dot(out_xy) + out_xy * 0.35).normalized()
+                                    p = p + nrm * ((rc_m - distm) * 0.35)
+                        # Gentle front no-tuck guard: ankle hem hangs smoothly below stepping knee
+                        if k in (0, 1, 7) and j == 3:
+                            tuck_w = _ramp((pos[k][2] - pos[k][0]).dot(fwd_cur), 0.03 * Hm)
+                            if tuck_w > 0.0:
+                                dfw = (p - pos[k][2]).dot(fwd_cur)
+                                if dfw < -0.010 * Hm:
+                                    p = p + fwd_cur * ((-0.010 * Hm - dfw) * tuck_w * 0.25)
+                        # Couple apron nodes flush ahead of underlying front robe chains
+                        if k >= n_robe and j in (1, 2):
+                            side_k = 1 if (k == n_robe and sx_l > 0) or (k == n_robe + 1 and sx_l < 0) else 7
+                            fr_ref = 0.60 * pos[0][j] + 0.40 * pos[side_k][j] + fwd_cur * (0.008 * Hm)
+                            p = p.lerp(fr_ref, 0.55)
+                        col_d = p - p0_c
+                        if col_d.length > 0.022 * Hm:
+                            p = p0_c + col_d.normalized() * (0.022 * Hm)
                         if p.z < zmin + 0.015 * Hm:
                             p.z = zmin + 0.015 * Hm
                         d_rest_seg = hdirs[k][j - 1].normalized()
                         u = p - parent_p
                         u = u.normalized() if u.length > 1e-6 else d_rest_seg
-                        ang = d_rest_seg.angle(u)
-                        if ang > max_cone:
+                        if d_rest_seg.angle(u) > max_cone:
                             q_lim = d_rest_seg.rotation_difference(u)
                             u = Quaternion(q_lim.axis, max_cone) @ d_rest_seg
                         pos[k][j] = parent_p + u * seg_lens[k][j - 1]
+                    if k < n_robe:
+                        mid_l = 0.5 * (pos[k][1] + pos[k][3])
+                        sag_in = (mid_l - pos[k][2]).dot(out_xy)
+                        if sag_in > 0.004 * Hm:
+                            pos[k][2] = pos[k][2] + out_xy * ((sag_in - 0.004 * Hm) * 0.60)
+                            u2 = pos[k][2] - pos[k][1]
+                            u2 = u2.normalized() if u2.length > 1e-6 else hdirs[k][1].normalized()
+                            pos[k][2] = pos[k][1] + u2 * seg_lens[k][1]
+                            u3 = pos[k][3] - pos[k][2]
+                            u3 = u3.normalized() if u3.length > 1e-6 else hdirs[k][2].normalized()
+                            pos[k][3] = pos[k][2] + u3 * seg_lens[k][2]
 
         def step_to(fi0, fi1):
-            Mp0 = pel_mats[fi0]
-            Mp1 = pel_mats[fi1]
-            c0 = caps_per_fr[fi0]
-            c1 = caps_per_fr[fi1]
-            wind_acc = -fwd_per_fr[fi1] * wind_mag
+            Mp0, Mp1 = pel_mats[fi0], pel_mats[fi1]
+            c0, c1 = caps_per_fr[fi0], caps_per_fr[fi1]
+            fwd_cur = fwd_per_fr[fi1]
+            wind_acc = -fwd_cur * wind_mag
             for sub in range(1, substeps + 1):
                 alpha = sub / substeps
                 Mp = Mp0.lerp(Mp1, alpha)
                 hdirs, w_up, _ = hang_dirs(Mp)
                 grav_acc = grav_extra * w_up
                 caps_sub = [(a0.lerp(a1, alpha), b0.lerp(b1, alpha)) for (a0, b0), (a1, b1) in zip(c0, c1)]
-                vf_grid = [[Vector((0.0, 0.0, 0.0)) for _ in range(n_seg + 1)] for _ in range(n_chain)]
-                pp_grid = [[pos[k][j].copy() for j in range(n_seg + 1)] for k in range(n_chain)]
-                for k in range(n_chain):
+                vf_grid = [[Vector((0.0, 0.0, 0.0)) for _ in range(len(rest_in_pel[k]))] for k in range(n_tot)]
+                pp_grid = [[pos[k][j].copy() for j in range(len(rest_in_pel[k]))] for k in range(n_tot)]
+                for k in range(n_tot):
+                    ns_k = len(all_names[k])
                     pos[k][0] = Mp @ rest_in_pel[k][0]
                     vel[k][0] = Vector((0.0, 0.0, 0.0))
                     pp_grid[k][0] = pos[k][0].copy()
-                    for j in range(1, n_seg + 1):
+                    for j in range(1, ns_k + 1):
                         target = pos[k][j - 1] + hdirs[k][j - 1]
-                        kj_stiff = stiff_base * (1.0 - 0.35 * (j / n_seg))
+                        kj_stiff = stiff_base * (1.0 - 0.30 * (j / ns_k))
                         acc = grav_acc + wind_acc + (target - pos[k][j]) * kj_stiff
                         vf = (vel[k][j] + acc * dt) * math.exp(-damp * dt)
                         vf_grid[k][j] = vf
                         p_pr = pos[k][j] + vf * dt
                         pp_grid[k][j] = p_pr
                         pos[k][j] = p_pr.copy()
-                project_constraints(Mp, caps_sub, hdirs)
-                for k in range(n_chain):
-                    for j in range(1, n_seg + 1):
+                project_constraints(Mp, caps_sub, hdirs, fwd_cur)
+                for k in range(n_tot):
+                    ns_k = len(all_names[k])
+                    for j in range(1, ns_k + 1):
                         vf = vf_grid[k][j]
                         corr = pos[k][j] - pp_grid[k][j]
                         if corr.length > 1e-6:
@@ -548,58 +1206,44 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
             for _pass in range(3):
                 for fi in range(n_frames):
                     step_to(fi, fi + 1)
-            rec = [[[p.copy() for p in r] for r in pos]]
+            rec = [(f0, [[p.copy() for p in r] for r in pos])]
             for fi in range(n_frames):
                 step_to(fi, fi + 1)
-                rec.append([[p.copy() for p in r] for r in pos])
+                rec.append((f0 + fi + 1, [[p.copy() for p in r] for r in pos]))
             b_blend = min(6, max(2, n_frames // 4))
-            gap = [[rec[0][k][j] - rec[n_frames][k][j] for j in range(n_seg + 1)] for k in range(n_chain)]
+            gap = [[rec[0][1][k][j] - rec[n_frames][1][k][j] for j in range(len(rest_in_pel[k]))] for k in range(n_tot)]
             for b_i in range(b_blend + 1):
                 idx_f = n_frames - b_blend + b_i
                 w = 0.5 * (1.0 - math.cos(math.pi * b_i / b_blend))
-                for k in range(n_chain):
+                for k in range(n_tot):
                     pos[k][0] = pel_mats[idx_f] @ rest_in_pel[k][0]
-                    for j in range(1, n_seg + 1):
-                        pos[k][j] = rec[idx_f][k][j] + gap[k][j] * w
+                    for j in range(1, len(rest_in_pel[k])):
+                        pos[k][j] = rec[idx_f][1][k][j] + gap[k][j] * w
                 hdirs_b, _, _ = hang_dirs(pel_mats[idx_f])
-                project_constraints(pel_mats[idx_f], caps_per_fr[idx_f], hdirs_b)
-                rec[idx_f] = [[p.copy() for p in r] for r in pos]
-            rec[n_frames] = [[p.copy() for p in r] for r in rec[0]]
+                project_constraints(pel_mats[idx_f], caps_per_fr[idx_f], hdirs_b, fwd_per_fr[idx_f])
+                rec[idx_f] = (f0 + idx_f, [[p.copy() for p in r] for r in pos])
+            rec[n_frames] = (f1, [[p.copy() for p in r] for r in rec[0][1]])
         else:
             for _ in range(16):
                 step_to(0, 0)
-            rec = [[[p.copy() for p in r] for r in pos]]
+            rec = [(f0, [[p.copy() for p in r] for r in pos])]
             for fi in range(n_frames):
                 step_to(fi, fi + 1)
-                rec.append([[p.copy() for p in r] for r in pos])
+                rec.append((f0 + fi + 1, [[p.copy() for p in r] for r in pos]))
 
-        prev_q = {}
-        for fi, fr in enumerate(range(f0, f1 + 1)):
-            Mp = pel_mats[fi]
-            d_pel = Mp.to_3x3() @ pel_rest_w.to_3x3().inverted()
-            pp = IW @ Mp
-            for k in range(n_chain):
-                p_cur = pp
-                for j in range(n_seg):
-                    bn = f'cloth_skirt_{k}_{j}'
-                    d_rest = (Mp @ rest_in_pel[k][j + 1] - Mp @ rest_in_pel[k][j]).normalized()
-                    d_sim = (rec[fi][k][j + 1] - rec[fi][k][j]).normalized()
-                    q_sw = d_rest.rotation_difference(d_sim)
-                    rw_t = q_sw.to_matrix() @ d_pel @ (M.to_3x3() @ rest_local[bn].to_3x3())
-                    ra_t = IW.to_3x3() @ rw_t
-                    r_loc = (p_cur.to_3x3() @ rel_local[bn].to_3x3()).inverted() @ ra_t
-                    q = r_loc.to_quaternion()
-                    if bn in prev_q and prev_q[bn].dot(q) < 0.0:
-                        q.negate()
-                    prev_q[bn] = q
-                    pb = arm.pose.bones[bn]
-                    pb.rotation_quaternion = q
-                    pb.keyframe_insert('rotation_quaternion', frame=fr, group=bn)
-                    p_cur = p_cur @ rel_local[bn] @ r_loc.to_4x4()
+        pq = {}
+        frame_rec = [(fr, grid, pq) for fr, grid in rec]
+        _bake_chain_keys(arm, rest_local, rel_local, rest_in_pel, pel_rest_w, all_names, pel_mats, frame_rec)
 
 
 def main():
     in_path, out_path = sys.argv[sys.argv.index('--') + 1:][:2]
+    char_id = os.environ.get('CHAR') or os.path.basename(in_path).split('_')[0].lower()
+    gcfg = GARMENTS[char_id]
+    if gcfg.get('locked'):
+        print(f'SKIPPED add_cloth: {char_id} is locked in garments.json')
+        sys.exit(0)
+
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=in_path)
 
@@ -630,12 +1274,14 @@ def main():
     Vw = np.array([tuple(bm @ v.co) for v in body.data.vertices])
     zmin = float(Vw[:, 2].min())
     Hm = float(Vw[:, 2].max() - zmin)
+    ctx = _common_setup(body, arm, Vw)
 
-    is_robe, full_robe, z_top, z_lo_lim, zh, zk, za, leg_segs, non_arm, cloth_eval_idx = _detect_cloth(body, arm, Vw, zmin, Hm)
-    n_chain, n_seg, u_dirs, pts_chain, cloth_names = _build_chains_and_weights(
-        arm, body, Vw, Hm, is_robe, full_robe, z_top, z_lo_lim, zh, zk, za, leg_segs, non_arm, cloth_eval_idx
-    )
-    _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_dirs, pts_chain, cloth_names)
+    if gcfg['legs'] == 'trousers':
+        _rig_trousers_upper(arm, body, Vw, zmin, Hm, gcfg, ctx)
+    elif gcfg['legs'] in ('long_robe', 'dress_short'):
+        _rig_robe_or_dress(arm, body, Vw, zmin, Hm, gcfg, ctx)
+    else:
+        raise ValueError(f'Unsupported legs category for {char_id}: {gcfg["legs"]}')
 
     arm.animation_data.action = None
     for pb in arm.pose.bones:
