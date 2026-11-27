@@ -9,9 +9,9 @@
 #   - each clip is re-baked so every bone keeps its pose relative to its parent, which converts the reference's T-pose
 #     rest to the new A-pose rest; root and pelvis travel is scaled with the skeleton.
 # blender -b -P fit_party.py -- REFERENCE.glb MESH.glb OUT.glb
-import bpy, sys, os, re
+import bpy, sys, os, re, math
 import numpy as np
-from mathutils import Vector
+from mathutils import Vector, Matrix, Quaternion
 from mathutils.kdtree import KDTree
 from mathutils.geometry import intersect_point_line
 
@@ -56,6 +56,7 @@ for o in [o for o in bpy.data.objects if o.type in ('MESH', 'EMPTY')]: bpy.data.
 
 # --- target armature: a copy of the reference, fitted to the new mesh ---
 arm = src.copy(); arm.data = src.data.copy(); arm.name = 'Armature'; arm.animation_data_clear()
+arm.matrix_world = Matrix.Identity(4)
 bpy.context.scene.collection.objects.link(arm)
 src.name = 'src_ref'
 before = set(bpy.data.objects)
@@ -140,32 +141,53 @@ for side, sx in (('l', 1), ('r', -1)):
           'ankle', tuple(round(v, 3) for v in na), 'toe', tuple(round(v, 3) for v in toe), 'shoulder', tuple(round(v, 3) for v in sh))
 for side, sx in (('l', 1), ('r', -1)):
     if (MW @ eb['thigh_l'].head).x < 0: sx = -sx
-    # arm: hand tip = the furthest-out vertex below the shoulder; elbow and wrist = slice centres along shoulder -> tip
+    # arm: hand tip = the furthest-out arm vertex below the shoulder (ignoring capes behind the back);
+    # elbow (41%) and wrist (77%) = cross-section bounding-box midpoints along shoulder -> tip
     A = eb['upperarm_' + side]; FA = eb['lowerarm_' + side]; H = eb['hand_' + side]
-    sh = MW @ A.head; cand = V[(V[:, 0] * sx > abs(sh.x)) & (V[:, 2] < sh.z - 0.05 * Hm)]
-    tipv = cand[np.argmax(cand[:, 0] * sx)]; near = cand[np.linalg.norm(cand - tipv, axis=1) < 0.06 * Hm]; tip = Vector(tuple(near.mean(axis=0)))
-    ax = tip - sh; Lx = ax.length; axn = np.array(tuple(ax.normalized())); P = V - np.array(tuple(sh)); tt = P @ axn
-    dist = np.linalg.norm(P - np.outer(tt, axn), axis=1)
-    la = (MW @ A.tail - MW @ A.head).length; lf = (MW @ FA.tail - MW @ FA.head).length; lh = (MW @ H.tail - MW @ H.head).length * 2.2; tot = la + lf + lh
-    def at(k): return cen((np.abs(tt - k * Lx) < 0.03 * Hm) & (dist < 0.11 * Hm) & (V[:, 0] * sx > abs(sh.x) + 0.04 * Hm), sh + ax * k)
-    el = at(la / tot); wr = at((la + lf) / tot)
+    sh = MW @ A.head
+    cand = V[(V[:, 0] * sx > abs(sh.x) + 0.02 * Hm) & (V[:, 2] < sh.z - 0.05 * Hm) & (V[:, 1] < sh.y + 0.12 * Hm)]
+    tipv = cand[np.argmax(cand[:, 0] * sx)]; near = cand[np.linalg.norm(cand - tipv, axis=1) < 0.025 * Hm]; tip = Vector(tuple(near.mean(axis=0)))
+    ax = tip - sh; Lx = ax.length; axn = np.array(tuple(ax.normalized())); P_rel = V - np.array(tuple(sh)); tt = P_rel @ axn
+    dist = np.linalg.norm(P_rel - np.outer(tt, axn), axis=1)
+    def limb_at(k):
+        p0 = np.array(tuple(sh + ax * k))
+        m = (np.abs(tt - k * Lx) < 0.025 * Hm) & (dist < 0.085 * Hm) & (V[:, 0] * sx > abs(sh.x) + 0.015 * Hm) & (V[:, 1] < p0[1] + 0.08 * Hm)
+        q = V[m]
+        if len(q) > 15:
+            c1 = 0.5 * (np.percentile(q, 5, axis=0) + np.percentile(q, 95, axis=0))
+            q2 = q[np.linalg.norm(q - c1, axis=1) < 0.06 * Hm]
+            if len(q2) > 10:
+                c1 = 0.5 * (np.percentile(q2, 5, axis=0) + np.percentile(q2, 95, axis=0))
+            return Vector((float(c1[0]), float(c1[1]), float(c1[2])))
+        return Vector(tuple(p0))
+    el = limb_at(0.41); wr = limb_at(0.77)
     oldH = MW @ H.head; oldT = MW @ H.tail; kids = list(H.children_recursive); pts = {c.name: (MW @ c.head, MW @ c.tail) for c in kids}
     rot = (oldT - oldH).normalized().rotation_difference((tip - wr).normalized())
-    A.tail = IW @ el; FA.head = IW @ el; FA.tail = IW @ wr; H.head = IW @ wr; H.tail = IW @ (wr + rot @ (oldT - oldH))
+    old_span = max(((pts[c.name][1] - oldH).length for c in kids), default=(oldT - oldH).length)
+    hs = (tip - wr).length / max(old_span, 1e-4)
+    A.tail = IW @ el; FA.head = IW @ el; FA.tail = IW @ wr; H.head = IW @ wr; H.tail = IW @ (wr + (rot @ (oldT - oldH)) * hs)
     for c in kids:
-        h, t = pts[c.name]; c.head = IW @ (wr + rot @ (h - oldH)); c.tail = IW @ (wr + rot @ (t - oldH))
+        h, t = pts[c.name]; c.head = IW @ (wr + (rot @ (h - oldH)) * hs); c.tail = IW @ (wr + (rot @ (t - oldH)) * hs)
     print('fit', side, 'elbow', tuple(round(v, 3) for v in el), 'wrist', tuple(round(v, 3) for v in wr), 'tip', tuple(round(v, 3) for v in tip))
-# Arm bones carry their clips by absolute direction (the A-pose arm really is the T-pose arm turned down), so each one's
-# rest frame must be the reference frame turned the shortest way onto the new direction; Blender keeps the old roll
-# number instead, which twists the forearm and hand (palms ended up facing backwards).
+# Arm bones carry their clips by absolute direction (the A-pose arm really is the T-pose arm turned down); transport
+# reference rest frames sequentially down upperarm -> lowerarm -> hand -> fingers so A-pose bend does not inject
+# spherical-triangle holonomy twist across the elbow crease.
 ARMS = re.compile(r'(upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)_')
-SM3 = SM.to_3x3()
-for b0 in eb:
-    if not ARMS.match(b0.name): continue
-    sb0 = src.data.bones[b0.name]
-    ds = (SM3 @ (sb0.tail_local - sb0.head_local)).normalized(); dt = (MW @ b0.tail - MW @ b0.head).normalized()
-    zs = (SM3 @ sb0.matrix_local.to_3x3().col[2]).normalized()
-    b0.align_roll(IW.to_3x3() @ (ds.rotation_difference(dt) @ zs))
+SM3 = SM.to_3x3().normalized()
+for side in ('l', 'r'):
+    ua_n, la_n, ha_n = 'upperarm_' + side, 'lowerarm_' + side, 'hand_' + side
+    def bdir_s(n): return (SM3 @ (src.data.bones[n].tail_local - src.data.bones[n].head_local)).normalized()
+    def bz_s(n): return (SM3 @ src.data.bones[n].matrix_local.to_3x3().col[2]).normalized()
+    def bdir_t(n): return (MW @ eb[n].tail - MW @ eb[n].head).normalized()
+    q_ua = bdir_s(ua_n).rotation_difference(bdir_t(ua_n))
+    eb[ua_n].align_roll(IW.to_3x3() @ (q_ua @ bz_s(ua_n)))
+    q_la = (q_ua @ bdir_s(la_n)).rotation_difference(bdir_t(la_n)) @ q_ua
+    eb[la_n].align_roll(IW.to_3x3() @ (q_la @ bz_s(la_n)))
+    q_ha = (q_la @ bdir_s(ha_n)).rotation_difference(bdir_t(ha_n)) @ q_la
+    eb[ha_n].align_roll(IW.to_3x3() @ (q_ha @ bz_s(ha_n)))
+    for c in eb[ha_n].children_recursive:
+        qc = (q_ha @ bdir_s(c.name)).rotation_difference(bdir_t(c.name)) @ q_ha
+        c.align_roll(IW.to_3x3() @ (qc @ bz_s(c.name)))
 bpy.ops.object.mode_set(mode='OBJECT')
 for p in body.data.polygons: p.use_smooth = True
 
@@ -220,6 +242,61 @@ if nw:
             q, k = intersect_point_line(p, h, t); k = min(1, max(0, k)); q = h + (t - h) * k; d = (p - q).length
             if d < bd: bd = d; best = n0
         (vg.get(best) or vg.new(name=best)).add([v.index], 1.0, 'REPLACE')
+# --- arm vs trunk/hip weight de-bleeding: A-pose sleeves, cloaks and skirts sit close to (or touch) the torso and hips,
+# so heat weights leak trunk/pelvis/opposite-arm pull onto the elbow and forearm (pulling elbows like chewing gum when
+# the arm swings away). Distal arm/elbow vertices stay 100% on their own arm, the upperarm/armpit fades trunk share
+# smoothly into the torso (no hard crease under raised arms), and trunk/skirt vertices drop stray arm/distal bleed.
+gid = {g.name: g.index for g in vg}
+arm_sets = {s: {gid[n] for n in ('clavicle_' + s, 'upperarm_' + s, 'lowerarm_' + s, 'hand_' + s) if n in gid} for s in ('l', 'r')}
+limb_sets = {s: {gid[n] for n in ('upperarm_' + s, 'lowerarm_' + s, 'hand_' + s) if n in gid} for s in ('l', 'r')}
+distal_sets = {s: {gid[n] for n in ('lowerarm_' + s, 'hand_' + s) if n in gid} for s in ('l', 'r')}
+sh_pos = {s: arm.matrix_world @ arm.data.bones['upperarm_' + s].head_local for s in ('l', 'r')}
+el_pos = {s: arm.matrix_world @ arm.data.bones['lowerarm_' + s].head_local for s in ('l', 'r')}
+trunk_keep = {gid[n] for n in ('spine_01', 'spine_02', 'spine_03', 'neck_01') if n in gid}
+debleed = 0
+for v in body.data.vertices:
+    ws = {e.group: e.weight for e in v.groups if e.weight > 1e-5}
+    if not ws: continue
+    wl = sum(ws.get(g, 0.0) for g in arm_sets['l']); wr_w = sum(ws.get(g, 0.0) for g in arm_sets['r'])
+    changed = False
+    if wl > 0.45 or wr_w > 0.45:
+        s = 'l' if wl >= wr_w else 'r'
+        ua_g = gid.get('upperarm_' + s)
+        du = el_pos[s] - sh_pos[s]
+        t_ua = (v.co - sh_pos[s]).dot(du.normalized()) / max(du.length, 1e-4)
+        w_dist = sum(ws.get(g, 0.0) for g in distal_sets[s])
+        if t_ua > 0.75 or w_dist > 0.15:
+            keep = limb_sets[s]
+        else:
+            keep = arm_sets[s] | trunk_keep
+        drop = [g for g in ws if g not in keep]
+        if drop and len(drop) < len(ws):
+            for g in drop: del ws[g]
+            changed = True
+        if 0.40 < t_ua <= 0.75 and w_dist <= 0.15 and ua_g is not None:
+            fade = (0.75 - t_ua) / 0.35
+            for g in list(ws):
+                if g in trunk_keep:
+                    dw = ws[g] * (1.0 - fade)
+                    ws[g] -= dw
+                    ws[ua_g] = ws.get(ua_g, 0.0) + dw
+                    changed = True
+    else:
+        for s, sx in (('l', 1), ('r', -1)):
+            if sh_pos['l'].x < 0: sx = -sx
+            q, k_u = intersect_point_line(v.co, sh_pos[s], el_pos[s])
+            d_ua = (v.co - (sh_pos[s] + (el_pos[s] - sh_pos[s]) * min(1.0, max(0.0, k_u)))).length
+            drop = [g for g in list(ws) if g in distal_sets[s] or (g in arm_sets[s] and (v.co.z < el_pos[s].z - 0.02 * Hm or d_ua > 0.095 * Hm or v.co.x * sx < 0))]
+            if drop and len(drop) < len(ws):
+                for g in drop: del ws[g]
+                changed = True
+    if changed and ws:
+        tot_w = sum(ws.values())
+        for g in [e.group for e in v.groups]: vg[g].remove([v.index])
+        for g, w in ws.items():
+            if w > 1e-5: vg[g].add([v.index], w / tot_w, 'REPLACE')
+        debleed += 1
+print('arm/body weight bleed cleaned on', debleed, 'vertices')
 # --- ROBE=1: robes and long skirts swing as one piece instead of splitting into trouser legs ---
 # Between the hips and the hem, each vertex's weights are averaged with its neighbours at the same height across a wide
 # radius (blurring the left and right legs together in the middle of the skirt), the calves hand most of their pull to
@@ -335,7 +412,6 @@ arm.data.pose_position = 'POSE'
 # its height above the floor) by two-bone IK, so both feet plant instead of one sinking or hanging; the spine's bend is
 # CROUCH (default 0.6) keeps that share of the reference's hip drop and POSTURE (default 0.5) that share of the trunk's
 # forward pitch, so they stand straighter than the stooping reference clips (not death).
-from mathutils import Matrix
 def rel(b): return (b.parent.matrix_local.inverted() @ b.matrix_local) if b.parent else b.matrix_local
 order = []
 def walk(b):
@@ -344,7 +420,7 @@ def walk(b):
 for b in arm.data.bones:
     if b.parent is None: walk(b)
 TB = arm.data.bones; SB = src.data.bones
-restT = {n: TB[n].matrix_local.to_3x3() for n in order}; restS = {n: SB[n].matrix_local.to_3x3() for n in order}
+restT = {n: TB[n].matrix_local.to_3x3() for n in order}; restS = {n: (SM3 @ SB[n].matrix_local.to_3x3()).normalized() for n in order}
 relT = {n: rel(TB[n]) for n in order}
 def legz(bones, M):
     return (M @ bones['thigh_l'].head_local).z - (M @ bones['foot_l'].head_local).z
@@ -353,10 +429,8 @@ print('leg ratio %.4f (hip-height ratio was %.4f)' % (KLEG, SZT))
 FEET = [n for n in ('foot_l', 'foot_r', 'ball_l', 'ball_r') if n in TB]
 restzT = {n: (arm.matrix_world @ TB[n].head_local).z for n in FEET}; restzS = {n: (src.matrix_world @ SB[n].head_local).z for n in FEET}
 MW3i = arm.matrix_world.to_3x3().inverted()
-from mathutils import Quaternion
 U = (MW3i @ Vector((0, 0, 1))).normalized()          # up, in armature space
 SPINE = ('spine_01', 'spine_02', 'spine_03', 'neck_01')
-import math
 POSTURE = float(os.environ.get('POSTURE', '0.5'))      # share of the trunk's forward pitch kept (0.5 = half the stoop)
 POSTURE_BONES = ('spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head')
 COM = ('pelvis', 'spine_02', 'neck_01', 'Head')         # centre-of-mass proxy for balance
@@ -375,8 +449,12 @@ SIDE0 = FWD0.cross(U).normalized()                    # the knees' hinge axis at
 def frame(x, y):
     x = x.normalized(); y = (y - x * y.dot(x)).normalized()
     return Matrix((x, y, x.cross(y))).transposed()
-restH = {n: TB[n].head_local.copy() for n in order}; restHS = {n: SB[n].head_local.copy() for n in order}
+restH = {n: TB[n].head_local.copy() for n in order}; restHS = {n: SM @ SB[n].head_local for n in order}
 HIPW = (restH['thigh_l'] - restH['thigh_r']).dot(SIDE0) / (restHS['thigh_l'] - restHS['thigh_r']).dot(SIDE0)   # hip-width ratio
+R0_wr = {s: restS['lowerarm_' + s].inverted() @ restS['hand_' + s] for s in ('l', 'r')}
+MAX_EL_TWIST = math.radians(65.0)
+MAX_WR_SWING = math.radians(24.0)
+MAX_WR_TWIST = math.radians(35.0)
 arm.animation_data_create(); src.animation_data_create(); made = []
 sc = bpy.context.scene
 for pb in arm.pose.bones: pb.rotation_mode = 'QUATERNION'
@@ -392,7 +470,8 @@ for clip in clips:
         # target world rotations: arms absolute, the rest by the reference's movement from rest; the spine's bend
         full = clip.name.lower().startswith(NOSTAND)
         k_up = 1.0 if full else UPR; k_sp = 1.0 if full else SPN
-        Ds = {n: src.pose.bones[n].matrix.to_3x3().normalized() @ restS[n].inverted() for n in order}
+        Rs_pose = {n: (SM3 @ src.pose.bones[n].matrix.to_3x3()).normalized() for n in order}
+        Ds = {n: Rs_pose[n] @ restS[n].inverted() for n in order}
         # trunk: the bend between spine and neck bones is eased toward straight (a rounded back and a head pushed forward
         # read as a hunch), then the straightened trunk is tilted as a whole from the lower back so it keeps the
         # reference's lean (pelvis to neck), which keeps the body balanced over the feet
@@ -416,8 +495,43 @@ for clip in clips:
             Dn[n] = Dn[par] @ Quaternion().slerp((Ds[par].inverted() @ Ds[n]).to_quaternion(), k_up2 if not full else 1.0).to_matrix()
         Rw0 = {}
         for n in order:
-            if ARMS.match(n): Rw0[n] = src.pose.bones[n].matrix.to_3x3().normalized()
+            if ARMS.match(n): Rw0[n] = Rs_pose[n]
             else: Rw0[n] = Dn.get(n, Ds[n]) @ restT[n]
+        for s in ('l', 'r'):
+            ua, la, ha = 'upperarm_' + s, 'lowerarm_' + s, 'hand_' + s
+            # 1) Continuous single-mesh elbows collapse ("candy-wrapper") when >100 deg of pronation/supination concentrates
+            # at the elbow crease: share axial twist onto the humerus around posed upperarm Y (leaving shoulder & elbow
+            # positions unchanged) and soft-cap residual elbow twist around posed lowerarm Y (leaving wrist unchanged).
+            Dua = Rw0[ua] @ restT[ua].inverted(); Dla = Rw0[la] @ restT[la].inverted()
+            q_el = (restT[la].inverted() @ Dua.inverted() @ Dla @ restT[la]).to_quaternion()
+            if q_el.w < 0: q_el.negate()
+            tw_el = 2.0 * math.atan2(q_el.y, max(q_el.w, 1e-8))
+            cos_b = max(0.0, Rw0[ua].col[1].normalized().dot(Rw0[la].col[1].normalized()))
+            Rw0[ua] = Quaternion(Rw0[ua].col[1].normalized(), 0.55 * cos_b * tw_el).to_matrix() @ Rw0[ua]
+            Dua2 = Rw0[ua] @ restT[ua].inverted()
+            q_el2 = (restT[la].inverted() @ Dua2.inverted() @ Dla @ restT[la]).to_quaternion()
+            if q_el2.w < 0: q_el2.negate()
+            tw_rem = 2.0 * math.atan2(q_el2.y, max(q_el2.w, 1e-8))
+            tw_cap = MAX_EL_TWIST * math.tanh(tw_rem / MAX_EL_TWIST)
+            if abs(tw_rem - tw_cap) > 1e-4:
+                Rw0[la] = Quaternion(Rw0[la].col[1].normalized(), tw_cap - tw_rem).to_matrix() @ Rw0[la]
+            # 2) Sword attack clips bend hand_r 70.8 deg to aim a separate sword blade inline with the forearm (hidden on
+            # the reference by curled finger bones + bracer), which dislocates a solid open Tripo hand: soft-clamp wrist
+            # swing and twist relative to the T-pose straight wrist, carrying any forearm twist adjustment cleanly.
+            M_wr = (Rs_pose[la].inverted() @ Rs_pose[ha]) @ R0_wr[s].inverted()
+            qw = M_wr.to_quaternion()
+            if qw.w < 0: qw.negate()
+            qt = Quaternion((qw.w, 0.0, qw.y, 0.0)).normalized()
+            qs = qw @ qt.inverted()
+            if qs.w < 0: qs.negate()
+            qt_c = Quaternion((0.0, 1.0, 0.0), MAX_WR_TWIST * math.tanh(2.0 * math.atan2(qt.y, max(qt.w, 1e-8)) / MAX_WR_TWIST))
+            sv = Vector((qs.x, qs.y, qs.z))
+            ang_s = MAX_WR_SWING * math.tanh(2.0 * math.atan2(sv.length, max(qs.w, 1e-8)) / MAX_WR_SWING)
+            qs_c = Quaternion(sv.normalized(), ang_s) if sv.length > 1e-8 else Quaternion()
+            Rw0[ha] = Rw0[la] @ (qs_c @ qt_c).to_matrix() @ R0_wr[s]
+            Rha_delta = Rw0[ha] @ Rs_pose[ha].inverted()
+            for fn_b in TB[ha].children_recursive:
+                Rw0[fn_b.name] = Rha_delta @ Rs_pose[fn_b.name]
         # posture: the reference's clips stoop (trunk pitched forward, head down); take out part of each trunk bone's
         # forward pitch against the vertical, about the character's own side-to-side axis, so they stand taller
         if POSTURE < 1 and not full:
@@ -436,7 +550,7 @@ for clip in clips:
                 R3 = (Pp.to_3x3() @ relT[n].to_3x3()).inverted() @ Rw[n]
                 loc = Vector()
                 if n in ('root', 'pelvis'):
-                    off = KLEG * (sp.head - SB[n].head_local)
+                    off = KLEG * (SM @ sp.head - restHS[n])
                     if n == 'pelvis' and k_up < 1:   # less of the crouch's drop (only the downward part)
                         dn = off.dot(U)
                         if dn < 0: off = off - U * dn * (1 - k_up)
@@ -449,18 +563,18 @@ for clip in clips:
         # floor, by bending that leg (two-bone IK in the knee's own plane); the foot keeps its own rotation
         def legs_ik(fix):
             solve(Rw0, fix)
-            Rt = Pw['root'].translation.copy(); Rs = src.pose.bones['root'].head
+            Rt = Pw['root'].translation.copy(); Rs = SM @ src.pose.bones['root'].head
             if not full:
                 # balance: a taller trunk moves the body's weight back behind the feet (falling backwards), so the hips
                 # move (horizontally) until the centre of mass sits where the reference's does relative to the feet
-                cs = sum((src.pose.bones[n].head for n in COM), Vector()) / len(COM)
+                cs = sum((SM @ src.pose.bones[n].head for n in COM), Vector()) / len(COM)
                 ct = sum((Pw[n].translation for n in COM), Vector()) / len(COM)
                 dlt = (Rt + KLEG * (cs - Rs)) - ct; dlt = dlt - U * dlt.dot(U)
                 fix = fix + dlt; solve(Rw0, fix)
             Rw = dict(Rw0); targets = {}
             for t, c, f in LEGS:
                 H = Pw[t].translation.copy(); K = Pw[c].translation.copy(); A = Pw[f].translation.copy()
-                As = src.pose.bones[f].head
+                As = SM @ src.pose.bones[f].head
                 T = Rt + KLEG * (As - Rs)          # feet are placed from the root, so moving the hips leaves them planted
                 hz = restH[f].dot(U) + KLEG * (As - restHS[f]).dot(U)
                 # stance width: the reference's foot spacing scaled by hip width (not leg length), so wide-hipped models

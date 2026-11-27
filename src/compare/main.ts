@@ -28,7 +28,7 @@ const VERSIONS = [
   { id: 'tripo', name: 'Tripo H3.1, baked' },
 ] as const;
 /** Files tried per column, first found wins: the Tripo column prefers the rigged model (with the game's clips). */
-const FILES: Record<string, string[]> = { current: ['current'], local: ['local'], tripo: ['rigged', 'tripo'] };
+const FILES: Record<string, string[]> = { current: ['current'], local: ['local'], tripo: ['cloth', 'rigged', 'tripo'] };
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const labels = document.querySelector<HTMLDivElement>('#labels')!;
@@ -118,13 +118,13 @@ async function loadCharacter(i: number) {
       col.label.innerHTML = `<b>${v.name}</b><small>loading…</small>`;
       try {
         let buf: ArrayBuffer | undefined;
-        let rigged = false;
+        let rigged = false; let cloth = false;
         for (const f of FILES[v.id]!) {
           const res = await fetch(`/models/compare/${ch.id}_${f}.glb`);
           // Vite answers unknown paths with index.html, so check the type as well as the status.
           if (!res.ok || (res.headers.get('content-type') ?? '').includes('text/html')) continue;
           buf = await res.arrayBuffer();
-          rigged = f === 'rigged';
+          rigged = f === 'rigged' || f === 'cloth'; cloth = f === 'cloth';
           break;
         }
         if (!buf) throw new Error('missing');
@@ -146,7 +146,7 @@ async function loadCharacter(i: number) {
           col.clips = gltf.animations;
           playClip(col);
         }
-        col.label.innerHTML = `<b>${v.name}${rigged ? ', rigged' : ''}</b><small>${Math.round(triangles(model)).toLocaleString()} triangles · ${fmtMB(buf.byteLength)}${gltf.animations.length ? ` · ${gltf.animations.length} clips` : ''}</small>`;
+        col.label.innerHTML = `<b>${v.name}${rigged ? (cloth ? ', rigged + cloth' : ', rigged') : ''}</b><small>${Math.round(triangles(model)).toLocaleString()} triangles · ${fmtMB(buf.byteLength)}${gltf.animations.length ? ` · ${gltf.animations.length} clips` : ''}</small>`;
         applyLook();
       } catch {
         if (token !== loadToken) return;
