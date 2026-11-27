@@ -298,6 +298,26 @@ if os.environ.get('ROBE') != '1':
         for g, w in ws.items(): vg[g].add([v.index], w, 'REPLACE')
         moved += 1
     print('hem weights softened on', moved, 'vertices')
+# --- face and beard follow the head: the jaw sits at the Head bone's base, so heat weights split the mouth and chin with
+# the neck, and a long beard hangs onto the collarbones; when the head turns, the lower face then skews sideways. The
+# face (forward of the neck, from just under the Head bone up) and anything hanging well in front of the neck below
+# the chin (a beard) blend onto Head, with soft edges.
+Mw = arm.matrix_world; hz = (Mw @ arm.data.bones['Head'].head_local).z; ny = (Mw @ arm.data.bones['neck_01'].head_local).y
+hg = vg.get('Head'); gidx = {g.index for g in vg}; moved = 0
+def ramp(x, w): return min(1.0, max(0.0, x / w))
+for v in body.data.vertices:
+    x, y, z = v.co
+    if abs(x) > 0.09 * Hm or z < Z(fneck - 0.07): continue
+    m_face = ramp(z - (hz - 0.02 * Hm), 0.02 * Hm) * ramp((ny - 0.01 * Hm) - y, 0.02 * Hm)
+    m_beard = (ramp((ny - 0.045 * Hm) - y, 0.025 * Hm) * (0.35 + 0.65 * ramp(z - Z(fneck - 0.07), 0.06 * Hm)) * ramp(0.07 * Hm - abs(x), 0.02 * Hm)) if z < hz else 0.0
+    m = max(m_face, m_beard)
+    if m <= 0.01: continue
+    ws = {e.group: e.weight for e in v.groups}
+    for g in ws: ws[g] *= (1 - m)
+    ws[hg.index] = ws.get(hg.index, 0.0) + m
+    for g, w in ws.items(): vg[g].add([v.index], w, 'REPLACE')
+    moved += 1
+print('face/beard onto Head:', moved, 'vertices')
 arm.data.pose_position = 'POSE'
 
 # --- clips ---
@@ -306,7 +326,7 @@ arm.data.pose_position = 'POSE'
 # feet to the boot toe). Arms and hands copy the reference's absolute direction, which turns the A-pose arm into the
 # clip's arm. The hips travel by the leg-length ratio; each ankle is then placed where the reference's is (scaled, at
 # its height above the floor) by two-bone IK, so both feet plant instead of one sinking or hanging; the spine's bend is
-# eased by UPRIGHT (default 0.9, 10 % straighter than the reference).
+# CROUCH (default 0.6) keeps that share of the reference's hip drop, so they stand straighter (not death).
 from mathutils import Matrix
 def rel(b): return (b.parent.matrix_local.inverted() @ b.matrix_local) if b.parent else b.matrix_local
 order = []
@@ -328,7 +348,12 @@ MW3i = arm.matrix_world.to_3x3().inverted()
 from mathutils import Quaternion
 U = (MW3i @ Vector((0, 0, 1))).normalized()          # up, in armature space
 SPINE = ('spine_01', 'spine_02', 'spine_03')
-UPR = float(os.environ.get('UPRIGHT', '0.9'))         # share of the reference's spine bend kept (0.9 = 10 % straighter)
+SPN = float(os.environ.get('SPINE_EASE', '1.0'))      # share of the reference's spine bend and hip tilt kept
+UPR = float(os.environ.get('CROUCH', '0.6'))          # share of the reference's hip drop kept: less crouch, straighter knees
+# Standing straighter means less crouch: the hips sit higher so the knees bend less. The trunk keeps the reference's
+# forward lean (easing it made the characters look as if they were falling backwards over their legs). The death clip
+# keeps its full motion so the body still lands flat.
+NOSTAND = ('death',)
 LEGS = [('thigh_' + x, 'calf_' + x, 'foot_' + x) for x in ('l', 'r')]
 restH = {n: TB[n].head_local.copy() for n in order}; restHS = {n: SB[n].head_local.copy() for n in order}
 arm.animation_data_create(); src.animation_data_create(); made = []
@@ -344,15 +369,19 @@ for clip in clips:
     for fr in range(f0, f1 + 1):
         sc.frame_set(fr)
         # target world rotations: arms absolute, the rest by the reference's movement from rest; the spine's bend
-        # relative to the pelvis is eased toward straight by UPRIGHT (children keep their own world rotations)
+        # relative to the pelvis can be eased toward straight by SPINE_EASE (children keep their own world rotations)
         Ds = {}; Dn = {}; Rw0 = {}
+        full = clip.name.lower().startswith(NOSTAND)
+        k_up = 1.0 if full else UPR; k_sp = 1.0 if full else SPN
         for n in order:
             Rs = src.pose.bones[n].matrix.to_3x3().normalized(); Ds[n] = Rs @ restS[n].inverted()
             if ARMS.match(n): Rw0[n] = Rs; continue
             D = Ds[n]
             if n in SPINE:
                 par = TB[n].parent.name
-                D = Dn[par] @ Quaternion().slerp((Ds[par].inverted() @ D).to_quaternion(), UPR).to_matrix()
+                D = Dn[par] @ Quaternion().slerp((Ds[par].inverted() @ D).to_quaternion(), k_sp).to_matrix()
+            elif n == 'pelvis' and k_sp < 1:
+                D = Quaternion().slerp(D.to_quaternion(), k_sp).to_matrix()
             Dn[n] = D; Rw0[n] = D @ restT[n]
         Pw = {}; basis = {}
         def solve(Rw, fix=None):
@@ -363,7 +392,11 @@ for clip in clips:
                 R3 = (Pp.to_3x3() @ relT[n].to_3x3()).inverted() @ Rw[n]
                 loc = Vector()
                 if n in ('root', 'pelvis'):
-                    head = TB[n].head_local + KLEG * (sp.head - SB[n].head_local)
+                    off = KLEG * (sp.head - SB[n].head_local)
+                    if n == 'pelvis' and k_up < 1:   # less of the crouch's drop (only the downward part)
+                        dn = off.dot(U)
+                        if dn < 0: off = off - U * dn * (1 - k_up)
+                    head = TB[n].head_local + off
                     if n == 'pelvis' and fix is not None: head = head + fix
                     loc = relT[n].to_3x3().inverted() @ ((Pp.inverted() @ head) - relT[n].translation)
                 B4 = Matrix.Translation(loc) @ R3.to_4x4()
