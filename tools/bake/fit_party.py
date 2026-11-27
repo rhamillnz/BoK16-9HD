@@ -105,7 +105,11 @@ for b0 in eb: b0.use_connect = False
 def Z(f): return zmin + f * Hm
 def ydepth(z, half=0.12):
     q = V[(np.abs(V[:, 2] - z) < 0.015 * Hm) & (np.abs(V[:, 0]) < half * Hm)]
-    return float(q[:, 1].mean()) if len(q) > 30 else 0.0
+    if len(q) <= 30:
+        return 0.0
+    if GCFG['legs'] == 'trousers':
+        return 0.5 * (float(np.percentile(q[:, 1], 10)) + float(np.percentile(q[:, 1], 90)))
+    return float(q[:, 1].mean())
 best = None
 for f in np.arange(0.78, 0.92, 0.004):
     q = V[(np.abs(V[:, 2] - Z(f)) < 0.003 * Hm) & (np.abs(V[:, 0]) < 0.15 * Hm)]
@@ -117,6 +121,16 @@ print('neck at %.3f of the height (width %.3f m)' % (fneck, best[0] if best else
 def P(x, f, y=None): return Vector((x, ydepth(Z(f)) if y is None else y, Z(f)))
 J = {'pelvis': P(0, 0.53), 'spine_01': P(0, 0.585), 'spine_02': P(0, 0.65), 'spine_03': P(0, 0.715),
      'neck_01': P(0, fneck - 0.03), 'Head': P(0, fneck + 0.012)}
+if GCFG['legs'] == 'trousers':
+    z_th_m = Z(min(0.36, GCFG['hem'] - 0.03))
+    z_kn_m = Z(0.27)
+    q_th = V[(np.abs(V[:, 2] - z_th_m) < 0.015 * Hm) & (np.abs(V[:, 0]) > 0.015 * Hm) & (np.abs(V[:, 0]) < 0.22 * Hm)]
+    q_kn = V[(np.abs(V[:, 2] - z_kn_m) < 0.015 * Hm) & (np.abs(V[:, 0]) > 0.015 * Hm) & (np.abs(V[:, 0]) < 0.22 * Hm)]
+    y_th = 0.5 * (float(np.percentile(q_th[:, 1], 10)) + float(np.percentile(q_th[:, 1], 90))) if len(q_th) > 20 else ydepth(Z(0.53))
+    y_kn = 0.5 * (float(np.percentile(q_kn[:, 1], 10)) + float(np.percentile(q_kn[:, 1], 90))) if len(q_kn) > 20 else y_th
+    y_hip_tr = max(y_th - 0.018 * Hm, min(y_th + 0.018 * Hm, y_th + (y_th - y_kn) * 0.55))
+    J['pelvis'] = Vector((0.0, y_hip_tr, Z(0.53)))
+    J['spine_01'] = Vector((0.0, 0.5 * (y_hip_tr + ydepth(Z(0.585))), Z(0.585)))
 chain = ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head']
 for n in chain: eb[n].head = IW @ J[n]
 for n0, n1 in zip(chain, chain[1:]): eb[n0].tail = IW @ J[n1]
@@ -147,10 +161,10 @@ for side, sx in (('l', 1), ('r', -1)):
     if GCFG['legs'] in ('long_robe', 'dress_short'):
         nk = Vector((p_line.x, p_line.y - 0.012 * Hm, Z(0.285)))
     else:
-        qk = V[sm & (np.abs(V[:, 2] - Z(0.285)) < 0.02 * Hm) & (np.hypot(V[:, 0] - p_line.x, V[:, 1] - p_line.y) < 0.062 * Hm)]
+        qk = V[sm & (np.abs(V[:, 2] - Z(0.285)) < 0.02 * Hm) & (np.hypot(V[:, 0] - p_line.x, V[:, 1] - p_line.y) < 0.075 * Hm)]
         if len(qk) > 20:
             kc = 0.5 * (np.percentile(qk, 10, axis=0) + np.percentile(qk, 90, axis=0))
-            nk = Vector((float(kc[0]), float(kc[1]), Z(0.285)))
+            nk = Vector((float(kc[0]), float(kc[1]) - 0.006 * Hm, Z(0.285)))
         else:
             nk = Vector((p_line.x, p_line.y - 0.012 * Hm, Z(0.285)))
     ft = V[sm & (V[:, 2] < Z(0.06))]
@@ -406,6 +420,175 @@ if GCFG['legs'] in ('long_robe', 'dress_short'):
                 if w > 1e-3: vg[gi].add([i], float(w), 'REPLACE')
                 else: vg[gi].remove([i])
         print('robe weights blended on', len(idx), 'vertices')
+elif GCFG['legs'] == 'trousers':
+    from collections import deque
+    gid = {g.name: g.index for g in vg}
+    zh = (arm.matrix_world @ arm.data.bones['thigh_l'].head_local).z
+    leg_g_sets = {s: {gid[n] for n in ('thigh_' + s, 'calf_' + s, 'foot_' + s, 'ball_' + s) if n in gid} for s in ('l', 'r')}
+    pel_g = gid.get('pelvis')
+    pel_like_g = {gid[n] for n in ('pelvis', 'root', 'spine_01') if n in gid}
+    arm_all_g = arm_sets['l'] | arm_sets['r']
+    leg_s = {
+        s: [
+            (arm.matrix_world @ arm.data.bones['thigh_' + s].head_local, arm.matrix_world @ arm.data.bones['thigh_' + s].tail_local),
+            (arm.matrix_world @ arm.data.bones['calf_' + s].head_local,  arm.matrix_world @ arm.data.bones['calf_' + s].tail_local),
+            (arm.matrix_world @ arm.data.bones['foot_' + s].head_local,  arm.matrix_world @ arm.data.bones['ball_' + s].tail_local),
+        ]
+        for s in ('l', 'r')
+    }
+    def _d_side(p, s):
+        best = 1e9
+        for a, b in leg_s[s]:
+            _, k = intersect_point_line(p, a, b)
+            k = min(1.0, max(0.0, k))
+            best = min(best, (p - (a + (b - a) * k)).length)
+        return best
+    hip_p = {s: arm.matrix_world @ arm.data.bones['thigh_' + s].head_local for s in ('l', 'r')}
+    kn_p = {s: arm.matrix_world @ arm.data.bones['calf_' + s].head_local for s in ('l', 'r')}
+    an_p = {s: arm.matrix_world @ arm.data.bones['foot_' + s].head_local for s in ('l', 'r')}
+    def _leg_axis_pt(s, z):
+        hp, kp, ap = hip_p[s], kn_p[s], an_p[s]
+        if z >= kp.z:
+            t = min(1.0, max(0.0, (hp.z - z) / max(hp.z - kp.z, 1e-5)))
+            return hp.lerp(kp, t)
+        t = min(1.0, max(0.0, (kp.z - z) / max(kp.z - ap.z, 1e-5)))
+        return kp.lerp(ap, t)
+    def _s_plane(p):
+        cl = _leg_axis_pt('l', p.z)
+        cr = _leg_axis_pt('r', p.z)
+        ulr = cl - cr
+        ulr = ulr.normalized() if ulr.length > 1e-6 else Vector((sx_d['l'], 0.0, 0.0))
+        return (p - 0.5 * (cl + cr)).dot(ulr)
+    bm_w = bmesh.new()
+    bm_w.from_mesh(body.data)
+    bmesh.ops.remove_doubles(bm_w, verts=bm_w.verts, dist=2e-4)
+    bm_w.verts.ensure_lookup_table()
+    kd_w = KDTree(len(bm_w.verts))
+    for wv in bm_w.verts:
+        kd_w.insert(wv.co, wv.index)
+    kd_w.balance()
+    v_to_w = [kd_w.find(v.co)[1] for v in body.data.vertices]
+    near_leg_w = [min(_d_side(wv.co, 'l'), _d_side(wv.co, 'r')) < 0.115 * Hm for wv in bm_w.verts]
+    l_seeds = [wv.index for wv in bm_w.verts if near_leg_w[wv.index] and wv.co.z < zmin + 0.05 * Hm and _s_plane(wv.co) > 0.02 * Hm]
+    r_seeds = [wv.index for wv in bm_w.verts if near_leg_w[wv.index] and wv.co.z < zmin + 0.05 * Hm and _s_plane(wv.co) < -0.02 * Hm]
+    r_seed_set = set(r_seeds)
+    adj_w = [[e.other_vert(wv).index for e in wv.link_edges] for wv in bm_w.verts]
+    lo_c, hi_c = 0.28, 0.49
+    for _ in range(20):
+        mid_c = 0.5 * (lo_c + hi_c)
+        z_cap = zmin + mid_c * Hm
+        vis = set(l_seeds)
+        q = deque(l_seeds)
+        hit_r = False
+        while q:
+            u = q.popleft()
+            if u in r_seed_set:
+                hit_r = True
+                break
+            for nb in adj_w[u]:
+                if nb not in vis and near_leg_w[nb] and bm_w.verts[nb].co.z <= z_cap:
+                    vis.add(nb)
+                    q.append(nb)
+        if hit_r:
+            hi_c = mid_c
+        else:
+            lo_c = mid_c
+    z_crotch = zmin + lo_c * Hm
+    def _bfs_comp(seeds, z_lim):
+        vis = set(seeds)
+        q = deque(seeds)
+        while q:
+            u = q.popleft()
+            for nb in adj_w[u]:
+                if nb not in vis and near_leg_w[nb] and bm_w.verts[nb].co.z <= z_lim:
+                    vis.add(nb)
+                    q.append(nb)
+        return vis
+    comp_L = _bfs_comp(l_seeds, z_crotch - 0.002 * Hm)
+    comp_R = _bfs_comp(r_seeds, z_crotch - 0.002 * Hm)
+    own_s_w = []
+    for wv in bm_w.verts:
+        wi = wv.index
+        sp_w = _s_plane(wv.co)
+        if wi in comp_L and wi not in comp_R:
+            own_s_w.append('l')
+        elif wi in comp_R and wi not in comp_L:
+            own_s_w.append('r')
+        else:
+            own_s_w.append('l' if (sp_w >= 0.0 if abs(sp_w) > 0.004 * Hm else _d_side(wv.co, 'l') <= _d_side(wv.co, 'r')) else 'r')
+    seam_pts = []
+    for e_w in bm_w.edges:
+        u_w, v_w = e_w.verts[0].index, e_w.verts[1].index
+        if (bm_w.verts[u_w].co.z < zh + 0.025 * Hm or bm_w.verts[v_w].co.z < zh + 0.025 * Hm) and own_s_w[u_w] != own_s_w[v_w]:
+            seam_pts.append(bm_w.verts[u_w].co.copy())
+            seam_pts.append(bm_w.verts[v_w].co.copy())
+    kd_seam = None
+    if seam_pts:
+        kd_seam = KDTree(len(seam_pts))
+        for idx_s, pt_s in enumerate(seam_pts):
+            kd_seam.insert(pt_s, idx_s)
+        kd_seam.balance()
+    bm_w.free()
+    crotch_clean = 0
+    for v in body.data.vertices:
+        if v.co.z >= zh + 0.015 * Hm:
+            continue
+        ws = {e.group: e.weight for e in v.groups if e.weight > 1e-5}
+        if not ws or sum(ws.get(g, 0.0) for g in arm_all_g) >= 0.15:
+            continue
+        own_s = own_s_w[v_to_w[v.index]]
+        opp_s = 'r' if own_s == 'l' else 'l'
+        own_set = leg_g_sets[own_s]
+        opp_set = leg_g_sets[opp_s]
+        th_g = gid.get('thigh_' + own_s)
+        changed = False
+        w_opp = sum(ws.pop(g, 0.0) for g in list(ws) if g in opp_set)
+        if w_opp > 1e-5:
+            s_own = sum(ws.get(g, 0.0) for g in own_set)
+            if s_own > 0.05:
+                for g in list(ws):
+                    if g in own_set:
+                        ws[g] += w_opp * (ws[g] / s_own)
+            elif th_g is not None:
+                ws[th_g] = ws.get(th_g, 0.0) + w_opp
+            changed = True
+        d_seam = kd_seam.find(v.co)[2] if kd_seam is not None else 1e9
+        if d_seam < 0.042 * Hm and pel_g is not None:
+            seam_t = (1.0 - ramp(d_seam, 0.042 * Hm)) ** 1.4
+            min_pel = 0.92 * seam_t
+            s_own = sum(ws.get(g, 0.0) for g in own_set)
+            if ws.get(pel_g, 0.0) < min_pel and s_own > 0.02:
+                cur_pel = ws.get(pel_g, 0.0)
+                scale_o = max(0.0, 1.0 - (min_pel - cur_pel) / max(1.0 - cur_pel, 1e-5))
+                for g in list(ws):
+                    if g != pel_g:
+                        ws[g] *= scale_o
+                ws[pel_g] = min_pel
+                changed = True
+        elif v.co.z < z_crotch - 0.006 * Hm and d_seam >= 0.042 * Hm and _d_side(v.co, own_s) < 0.115 * Hm and th_g is not None:
+            max_pel = 0.55 * ramp(v.co.z - (z_crotch - 0.032 * Hm), 0.026 * Hm)
+            cur_p_all = sum(ws.get(g, 0.0) for g in pel_like_g)
+            if cur_p_all > max_pel + 1e-4:
+                excess = cur_p_all - max_pel
+                if max_pel <= 1e-4:
+                    for g in pel_like_g:
+                        ws.pop(g, None)
+                else:
+                    sc_p = max_pel / cur_p_all
+                    for g in pel_like_g:
+                        if g in ws:
+                            ws[g] *= sc_p
+                ws[th_g] = ws.get(th_g, 0.0) + excess
+                changed = True
+        if changed and ws:
+            tot_w = sum(ws.values())
+            for g in [e.group for e in v.groups]:
+                vg[g].remove([v.index])
+            for g, w in ws.items():
+                if w > 1e-5:
+                    vg[g].add([v.index], w / tot_w, 'REPLACE')
+            crotch_clean += 1
+    print(f'trousers crotch split z={lo_c:.4f}H ({z_crotch:.3f}m), cleaned {crotch_clean} vertices')
 # --- face and beard follow the head: the jaw sits at the Head bone's base, so heat weights split the mouth and chin with
 # the neck, and a long beard/close cowl hugs clavicle_l/r; when the head turns, the lower face then skews sideways.
 Mw = arm.matrix_world; hz = (Mw @ arm.data.bones['Head'].head_local).z; ny = (Mw @ arm.data.bones['neck_01'].head_local).y

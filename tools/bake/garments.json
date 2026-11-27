@@ -58,11 +58,11 @@
   "gorath": {
     "legs": "trousers",
     "upper": "coat_split",
-    "hem": 0.31,
+    "hem": 0.298,
     "belt": 0.53,
     "cloak": false,
     "locked": false,
-    "notes": "Separate black trousers and tall knee-cuffed boots; long armored leather coat from belt (0.53H) to above-knee hem (0.31H), split open down center-front between the legs with continuous back tail; no cloak."
+    "notes": "Separate black trousers and tall knee-cuffed boots; long armored leather coat from belt (0.53H) to above-knee hem (0.298H), split open down center-front between the legs with continuous back tail; no cloak."
   },
   "owyn": {
     "legs": "trousers",

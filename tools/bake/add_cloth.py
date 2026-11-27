@@ -239,7 +239,7 @@ def _rig_trousers_upper(arm, body, Vw, zmin, Hm, GCFG, ctx):
 
     z_hem = zmin + hem_f * Hm
     z_top = zmin + (belt_f - 0.015) * Hm
-    z_hard_lo = z_hem + 0.003 * Hm
+    z_hard_lo = z_hem - 0.001 * Hm
     if z_top - z_hard_lo < 0.04 * Hm:
         print(f'trousers + {upper}: hem too close to belt, 0 cloth bones added')
         return
@@ -318,17 +318,13 @@ def _rig_trousers_upper(arm, body, Vw, zmin, Hm, GCFG, ctx):
         clr = thigh_clearance(co)
         if clr <= pad_r:
             continue
-        if is_split and co.y < hip_y + 0.02 * Hm and abs(co.x - c_mid.x) < 0.040 * Hm:
-            cz = fast_center(co.z)
-            if math.hypot(co.x - cz.x, co.y - cz.y) < 0.80 * r_shell_front:
-                continue
         ws = {e.group: e.weight for e in body.data.vertices[i].groups if e.weight > 1e-5}
         if sum(w for g, w in ws.items() if g in lower_set) < 0.4:
             continue
         if sum(w for g, w in ws.items() if g in foot_set) > 0.05:
             continue
         cand_set.add(i)
-        hem_fade = _ramp(co.z - z_hard_lo, 0.022 * Hm)
+        hem_fade = _ramp(co.z - z_hard_lo, 0.008 * Hm)
         rad_fade = _ramp(clr - pad_r, rad_span)
         belt_fade = _ramp(z_top - co.z, 0.038 * Hm)
         if is_short:
@@ -348,10 +344,9 @@ def _rig_trousers_upper(arm, body, Vw, zmin, Hm, GCFG, ctx):
             continue
         co = Vector(tuple(Vw[i]))
         if z_hard_lo < co.z < z_top and thigh_clearance(co) > pad_r - 0.002 * Hm:
-            if not (is_split and co.y < hip_y + 0.02 * Hm and abs(co.x - c_mid.x) < 0.040 * Hm and math.hypot(co.x - c_mid.x, co.y - c_mid.y) < 0.80 * r_shell_front):
-                cand_set.add(i)
+            cand_set.add(i)
 
-    _smooth_eff_map(body, Vw, eff_map, ws_map, cand_set, lower_set, foot_set, adj, n_passes=2, max_fw=0.05)
+    _smooth_eff_map(body, Vw, eff_map, ws_map, cand_set, lower_set, foot_set, adj, n_passes=4, max_fw=0.05)
 
     if len(eff_map) < 20:
         print(f'trousers + {upper}: few hanging verts ({len(eff_map)}), 0 cloth bones added')
