@@ -11,7 +11,7 @@ from mathutils import Quaternion, Vector
 
 
 LOOP_CLIPS = {'idle', 'idle_relaxed', 'walk', 'run', 'sprint', 'block'}
-GAIT_WIND = {'walk': 1.15, 'run': 2.85, 'sprint': 4.25}
+GAIT_WIND = {'walk': 0.25, 'run': 0.70, 'sprint': 1.15}
 
 
 def _seg_closest(p, a, b):
@@ -57,43 +57,59 @@ def _detect_cloth(body, arm, Vw, zmin, Hm):
     ]
 
     below_k_far = 0
+    below_k_med = 0
     for i in non_arm:
         if za + 0.03 * Hm < Vw[i, 2] < zk:
             pt = Vector(tuple(Vw[i]))
-            if min((pt - _seg_closest(pt, a, b)[0]).length for a, b in leg_segs) > 0.065 * Hm:
+            d = min((pt - _seg_closest(pt, a, b)[0]).length for a, b in leg_segs)
+            if d > 0.075 * Hm:
                 below_k_far += 1
-    is_robe = below_k_far > 500
-    z_top = zh + 0.03 * Hm
+            if abs(pt.x) < 0.045 * Hm and d > 0.050 * Hm:
+                below_k_med += 1
+    is_robe = (below_k_far > 600 and below_k_med > 250)
+    z_top = zh - 0.045 * Hm
+    step_z = 0.02 * Hm
     if is_robe:
+        # Scan upward from ankles so knee-length dresses (Farmgirl) stop at their real hem and never grab stockings
         z_lo_lim = za + 0.025 * Hm
+        zq = za + 0.025 * Hm
+        while zq <= zh - 0.12 * Hm:
+            far_b = [
+                i for i in non_arm
+                if zq <= Vw[i, 2] < zq + step_z
+                and min((Vector(tuple(Vw[i])) - _seg_closest(Vector(tuple(Vw[i])), a, b)[0]).length for a, b in leg_segs) > 0.072 * Hm
+            ]
+            if len(far_b) >= 35:
+                z_lo_lim = zq
+                break
+            zq += step_z
+        full_robe = z_lo_lim < za + 0.075 * Hm
     else:
         # Find where the tunic/coat hem actually ends above the knee (so trousers below the hem are never pulled)
-        z_lo_lim = zh - 0.08 * Hm
-        step_z = 0.02 * Hm
-        zq = zh - step_z
-        while zq >= zk - 0.005 * Hm:
-            band = [i for i in non_arm if zq <= Vw[i, 2] < zq + step_z]
+        full_robe = False
+        z_lo_lim = z_top - 0.06 * Hm
+        zq = z_top - step_z
+        while zq >= zk - 0.01 * Hm:
             far_b = [
-                i for i in band
-                if min((Vector(tuple(Vw[i])) - _seg_closest(Vector(tuple(Vw[i])), a, b)[0]).length for a, b in leg_segs) > 0.068 * Hm
+                i for i in non_arm
+                if zq <= Vw[i, 2] < zq + step_z
+                and min((Vector(tuple(Vw[i])) - _seg_closest(Vector(tuple(Vw[i])), a, b)[0]).length for a, b in leg_segs) > 0.068 * Hm
             ]
-            pel_mean = (
-                sum(next((e.weight for e in body.data.vertices[i].groups if e.group == pel_gi), 0.0) for i in far_b) / len(far_b)
-                if far_b and pel_gi is not None else 0.0
-            )
-            if len(far_b) >= 25 and pel_mean >= 0.14:
+            if len(far_b) >= 25:
                 z_lo_lim = zq
+            else:
+                break
             zq -= step_z
 
     cloth_eval_idx = [
         i for i in non_arm
-        if z_lo_lim < Vw[i, 2] < zh - 0.01 * Hm
+        if z_lo_lim < Vw[i, 2] < z_top
         and min((Vector(tuple(Vw[i])) - _seg_closest(Vector(tuple(Vw[i])), a, b)[0]).length for a, b in leg_segs) > 0.058 * Hm
     ]
-    return is_robe, z_top, z_lo_lim, zh, zk, za, leg_segs, non_arm, cloth_eval_idx
+    return is_robe, full_robe, z_top, z_lo_lim, zh, zk, za, leg_segs, non_arm, cloth_eval_idx
 
 
-def _build_chains_and_weights(arm, body, Vw, Hm, is_robe, z_top, z_lo_lim, zh, zk, leg_segs, non_arm, cloth_eval_idx):
+def _build_chains_and_weights(arm, body, Vw, Hm, is_robe, full_robe, z_top, z_lo_lim, zh, zk, za, leg_segs, non_arm, cloth_eval_idx):
     M = arm.matrix_world
     IW = M.inverted()
     TB = arm.data.bones
@@ -108,7 +124,7 @@ def _build_chains_and_weights(arm, body, Vw, Hm, is_robe, z_top, z_lo_lim, zh, z
         return Vector((0.0, pel_y))
 
     n_chain = 10 if is_robe else 8
-    n_seg = 3 if is_robe else 2
+    n_seg = 3 if (is_robe or (z_top - z_lo_lim) > 0.13 * Hm) else 2
     if n_chain * n_seg > 30:
         n_chain = 8  # keeps extra bones <= 24 (<= 30 budget even with optional cloak)
 
@@ -187,31 +203,75 @@ def _build_chains_and_weights(arm, body, Vw, Hm, is_robe, z_top, z_lo_lim, zh, z
         idx = min(len(z_grid) - 1, max(0, int(round((zq - z_grid[0]) / max(z_grid[-1] - z_grid[0], 1e-5) * (len(z_grid) - 1)))))
         return c_grid[idx]
 
-    reweighted = 0
+    eff_map = {}
+    ws_map = {}
     for i in non_arm:
         co = Vector(tuple(Vw[i]))
-        if not (z_lo_lim - 0.005 * Hm < co.z < z_top + 0.005 * Hm):
+        if not (z_lo_lim <= co.z < z_top):
             continue
         ws = {e.group: e.weight for e in body.data.vertices[i].groups if e.weight > 1e-5}
         if sum(w for g, w in ws.items() if g in lower_set) < 0.4:
             continue
-        if sum(w for g, w in ws.items() if g in foot_set) > 0.15:
+        if sum(w for g, w in ws.items() if g in foot_set) > (0.42 if full_robe else 0.12):
             continue
         d_leg = min((co - _seg_closest(co, a, b)[0]).length for a, b in leg_segs)
-        if is_robe:
-            # Keep real leg/stocking/ankle geometry on legs/boots below and just above the knee
-            up = min(1.0, max(0.0, (zk + 0.12 * Hm - co.z) / (0.06 * Hm)))
-            c_share = 1.0 - up * (1.0 - min(1.0, max(0.0, (d_leg - 0.056 * Hm) / (0.016 * Hm))))
+        if is_robe and full_robe:
+            # Long robes (Pug, Patrus, Farmwife): smooth fade above boot cuffs, shielding inner ankle/boot verts
+            ankle_fade = min(1.0, max(0.0, (co.z - (z_lo_lim + 0.004 * Hm)) / (0.028 * Hm)))
+            boot_clr = min(1.0, max(0.0, (d_leg - 0.045 * Hm) / (0.018 * Hm)))
+            c_share = ankle_fade * ((0.25 + 0.75 * boot_clr) if co.z < z_lo_lim + 0.045 * Hm else 1.0)
+        elif is_robe:
+            # Shorter knee-length dress (Farmgirl): keep calves/stockings inside skirt 100% on leg bones
+            hem_fade = min(1.0, max(0.0, (co.z - z_lo_lim) / (0.025 * Hm)))
+            c_share = hem_fade * min(1.0, max(0.0, (d_leg - 0.052 * Hm) / (0.042 * Hm)))
         else:
-            # Tunic hem: preserve fitted trousers hugging thighs; only reweight outer tunic skirt/coat tails
-            if co.z < z_lo_lim:
-                continue
+            # Tunics/coats: preserve tight trousers/buttocks; smooth fade into coat tails so inner hem never splits across a knee
             w_pel = ws.get(pel_gi, 0.0)
-            c_share = min(1.0, max(0.0, (d_leg - 0.060 * Hm) / (0.014 * Hm))) * min(1.0, w_pel / 0.22)
+            c_share = min(1.0, max(0.0, (d_leg - 0.060 * Hm) / (0.024 * Hm))) * min(1.0, (w_pel + 0.06) / 0.22)
         if c_share <= 0.01:
             continue
+        belt_fade = min(1.0, max(0.0, (z_top - co.z) / (0.040 * Hm)))
+        eff = c_share * belt_fade
+        if eff > 0.01:
+            eff_map[i] = eff
+            ws_map[i] = ws
 
-        belt_fade = min(1.0, max(0.0, (z_top - co.z) / (0.036 * Hm)))
+    # Topological 1-ring smoothing of eff across adjacent cloth-band vertices prevents sharp tearing cliffs on hems/split coats
+    adj = [[] for _ in range(len(Vw))]
+    for poly in body.data.polygons:
+        vs = list(poly.vertices)
+        for a_v, b_v in zip(vs, vs[1:] + vs[:1]):
+            if b_v not in adj[a_v]:
+                adj[a_v].append(b_v)
+            if a_v not in adj[b_v]:
+                adj[b_v].append(a_v)
+    if eff_map:
+        cand_set = {i for i in non_arm if z_lo_lim - 0.015 * Hm <= Vw[i, 2] < z_top + 0.015 * Hm}
+        n_smooth = 4 if (is_robe and not full_robe) else 2
+        for _ in range(n_smooth):
+            nxt = dict(eff_map)
+            for i in cand_set:
+                nbs = [eff_map.get(j, 0.0) for j in adj[i] if j in cand_set]
+                if nbs:
+                    sm_e = 0.55 * eff_map.get(i, 0.0) + 0.45 * (sum(nbs) / len(nbs))
+                    if sm_e > 0.02:
+                        nxt[i] = sm_e
+            eff_map = nxt
+        max_fw = 0.42 if full_robe else 0.15
+        for i in list(eff_map):
+            if i not in ws_map:
+                ws = {e.group: e.weight for e in body.data.vertices[i].groups if e.weight > 1e-5}
+                if sum(w for g, w in ws.items() if g in lower_set) >= 0.4 and sum(w for g, w in ws.items() if g in foot_set) <= max_fw:
+                    ws_map[i] = ws
+                else:
+                    eff_map.pop(i, None)
+
+    reweighted = 0
+    for i, eff in eff_map.items():
+        if eff <= 0.01 or i not in ws_map:
+            continue
+        co = Vector(tuple(Vw[i]))
+        ws = dict(ws_map[i])
         cz = fast_center(co.z)
         ang = math.atan2(co.x - cz.x, -(co.y - cz.y))
         if ang < 0.0:
@@ -231,14 +291,12 @@ def _build_chains_and_weights(arm, body, Vw, Hm, is_robe, z_top, z_lo_lim, zh, z
         wj1 = seg_f - j0
         wj0 = 1.0 - wj1
 
-        removed = 0.0
+        c_tot = 0.0
         for g in list(ws):
             if g in lower_set:
-                take = ws[g] * c_share
-                removed += take
+                take = ws[g] * eff
+                c_tot += take
                 ws[g] -= take
-        ws[pel_gi] = ws.get(pel_gi, 0.0) + removed * (1.0 - belt_fade)
-        c_tot = removed * belt_fade
         for kk, wk in ((k0, wk0), (k1, wk1)):
             if wk < 1e-4:
                 continue
@@ -258,7 +316,7 @@ def _build_chains_and_weights(arm, body, Vw, Hm, is_robe, z_top, z_lo_lim, zh, z
             vg[g].add([i], w / sw, 'REPLACE')
         reweighted += 1
 
-    print(f'cloth bones: {len(cloth_names)} (robe={is_robe}, n_chain={n_chain}, n_seg={n_seg}), reweighted={reweighted}')
+    print(f'cloth bones: {len(cloth_names)} (robe={is_robe}, full={full_robe}, n_chain={n_chain}, n_seg={n_seg}), reweighted={reweighted}')
     return n_chain, n_seg, u_dirs, pts_chain, cloth_names
 
 
@@ -268,33 +326,44 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
     TB = arm.data.bones
     zmin = float(Vw[:, 2].min())
 
+    # Tapered anatomical capsules: sleek knee (no pad bulge), sufficient coat/boot heel clearance
+    if is_robe:
+        th_ra, th_rb = 0.058 * Hm, 0.048 * Hm
+        ca_ra, ca_rb = 0.048 * Hm, 0.042 * Hm
+    else:
+        th_ra, th_rb = 0.068 * Hm, 0.058 * Hm
+        ca_ra, ca_rb = 0.048 * Hm, 0.039 * Hm
     rest_caps = [
-        (leg_segs[0][0].lerp(leg_segs[0][1], 0.15), leg_segs[0][1], 0.050 * Hm),
-        (leg_segs[1][0].lerp(leg_segs[1][1], 0.15), leg_segs[1][1], 0.050 * Hm),
-        (leg_segs[2][0], leg_segs[2][1].lerp(leg_segs[2][0], 0.12), 0.040 * Hm),
-        (leg_segs[3][0], leg_segs[3][1].lerp(leg_segs[3][0], 0.12), 0.040 * Hm),
+        (leg_segs[0][0].lerp(leg_segs[0][1], 0.12), leg_segs[0][1], th_ra, th_rb),
+        (leg_segs[1][0].lerp(leg_segs[1][1], 0.12), leg_segs[1][1], th_ra, th_rb),
+        (leg_segs[2][0], leg_segs[2][1].lerp(leg_segs[2][0], 0.10), ca_ra, ca_rb),
+        (leg_segs[3][0], leg_segs[3][1].lerp(leg_segs[3][0], 0.10), ca_ra, ca_rb),
     ]
+    cap_radii = [(ra, rb) for _, _, ra, rb in rest_caps]
     node_rcoll = np.zeros((n_chain, n_seg + 1, 4))
     mid_rcoll = np.zeros((n_chain, n_seg + 1, 4))
-    pad = (0.056 if is_robe else 0.045) * Hm
     for k in range(n_chain):
         for j in range(1, n_seg + 1):
             p_n = pts_chain[k][j]
             p_m = 0.5 * (pts_chain[k][j - 1] + pts_chain[k][j])
-            for ci_c, (ca, cb, r_ev) in enumerate(rest_caps):
-                dn = (p_n - _seg_closest(p_n, ca, cb)[0]).length
-                dm = (p_m - _seg_closest(p_m, ca, cb)[0]).length
-                # Slightly tighter ankle margin on bottom hem ring so heels/calves never tug hem outward
-                s_pad = pad * (0.86 if (is_robe and j == n_seg) else 1.0)
-                node_rcoll[k, j, ci_c] = min(dn - 0.001 * Hm, r_ev + s_pad)
-                mid_rcoll[k, j, ci_c] = min(dm - 0.001 * Hm, r_ev + s_pad * 0.92)
+            for ci_c, (ca, cb, ra, rb) in enumerate(rest_caps):
+                qn, kn = _seg_closest(p_n, ca, cb)
+                dn = (p_n - qn).length
+                rc_n = ra * (1.0 - kn) + rb * kn
+                node_rcoll[k, j, ci_c] = max(0.0, min(dn - 0.002 * Hm, rc_n))
+                if j >= 2:
+                    qm, km = _seg_closest(p_m, ca, cb)
+                    dm = (p_m - qm).length
+                    rc_m = ra * (1.0 - km) + rb * km
+                    mid_rcoll[k, j, ci_c] = max(0.0, min(dm - 0.002 * Hm, rc_m))
 
     rest_local = {n: TB[n].matrix_local.copy() for n in cloth_names}
     rel_local = {n: TB[n].parent.matrix_local.inverted() @ TB[n].matrix_local for n in cloth_names}
     pel_rest_w = M @ TB['pelvis'].matrix_local
     pel_rest_inv = pel_rest_w.inverted()
     rest_in_pel = [[pel_rest_inv @ pts_chain[k][j] for j in range(n_seg + 1)] for k in range(n_chain)]
-    seg_lens = [[(pts_chain[k][j + 1] - pts_chain[k][j]).length for j in range(n_seg)] for k in range(n_chain)]
+    rest_w_vecs = [[pts_chain[k][j] - pts_chain[k][j - 1] for j in range(1, n_seg + 1)] for k in range(n_chain)]
+    seg_lens = [[v.length for v in row] for row in rest_w_vecs]
     weft_d0 = [[(pts_chain[(k + 1) % n_chain][j] - pts_chain[k][j]).length for j in range(n_seg + 1)] for k in range(n_chain)]
 
     arm.data.pose_position = 'POSE'
@@ -303,7 +372,27 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
     for pb in arm.pose.bones:
         pb.rotation_mode = 'QUATERNION'
     sc = bpy.context.scene
-    max_cone = math.radians(80.0 if is_robe else 72.0)
+    max_cone = math.radians(65.0 if is_robe else 58.0)
+
+    def hang_dirs(Mp):
+        r_pel_delta = Mp.to_3x3() @ pel_rest_inv.to_3x3()
+        fw = r_pel_delta @ Vector((0.0, -1.0, 0.0))
+        fw_xy = Vector((fw.x, fw.y, 0.0))
+        yaw = math.atan2(fw_xy.x, -fw_xy.y) if fw_xy.length > 1e-6 else 0.0
+        cos_y, sin_y = math.cos(yaw), math.sin(yaw)
+        up_z = (r_pel_delta @ Vector((0.0, 0.0, 1.0))).z
+        w_up = min(1.0, max(0.0, (up_z - 0.35) / 0.45))
+        dirs = []
+        for k in range(n_chain):
+            row = []
+            for j_idx in range(n_seg):
+                vr = rest_w_vecs[k][j_idx]
+                vyaw = Vector((cos_y * vr.x - sin_y * vr.y, sin_y * vr.x + cos_y * vr.y, vr.z))
+                vpel = r_pel_delta @ vr
+                vd = (vpel.lerp(vyaw, w_up)).normalized() * seg_lens[k][j_idx]
+                row.append(vd)
+            dirs.append(row)
+        return dirs, w_up, yaw
 
     for act in sorted(bpy.data.actions, key=lambda a: a.name):
         cname = _clip_base(act.name)
@@ -334,39 +423,38 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
             ca_r_h = M @ arm.pose.bones['calf_r'].head
             ca_r_t = M @ arm.pose.bones['calf_r'].tail
             caps_per_fr.append([
-                (th_l_h.lerp(th_l_t, 0.15), th_l_t),
-                (th_r_h.lerp(th_r_t, 0.15), th_r_t),
-                (ca_l_h, ca_l_t.lerp(ca_l_h, 0.12)),
-                (ca_r_h, ca_r_t.lerp(ca_r_h, 0.12)),
+                (th_l_h.lerp(th_l_t, 0.12), th_l_t),
+                (th_r_h.lerp(th_r_t, 0.12), th_r_t),
+                (ca_l_h, ca_l_t.lerp(ca_l_h, 0.10)),
+                (ca_r_h, ca_r_t.lerp(ca_r_h, 0.10)),
             ])
 
         pos = [[pel_mats[0] @ rest_in_pel[k][j] for j in range(n_seg + 1)] for k in range(n_chain)]
         vel = [[Vector((0.0, 0.0, 0.0)) for _ in range(n_seg + 1)] for _ in range(n_chain)]
         dt_frame = 1.0 / 24.0
-        substeps = 4
+        substeps = 8
         dt = dt_frame / substeps
-        g_world = Vector((0.0, 0.0, -9.81))
         wind_mag = GAIT_WIND.get(cname, 0.0)
-        stiff_base = 24.0 if is_robe else 36.0
-        damp = 7.0 if is_robe else 8.5
+        stiff_base = 8.0 if is_robe else 16.0
+        damp = 9.0 if is_robe else 12.0
+        grav_extra = Vector((0.0, 0.0, -9.81)) * (0.35 if is_robe else 0.20)
+        vmax = 1.6 * Hm
 
-        def project_constraints(Mp, caps_sub):
-            w_min = 0.85 if is_robe else 0.85
-            w_max = 1.15 if is_robe else 1.18
-            for _it in range(6):
-                # Circumferential weft smoothing bridges stepping knees smoothly and curbs single-chain spikes
+        def project_constraints(Mp, caps_sub, hdirs):
+            for _it in range(5):
+                # Circumferential weft smoothing
                 for j in range(1, n_seg + 1):
                     for k in range(n_chain):
                         kn = (k + 1) % n_chain
                         d = pos[kn][j] - pos[k][j]
                         l_cur = d.length
                         l0 = weft_d0[k][j]
-                        if l_cur < w_min * l0 and l_cur > 1e-6:
-                            corr = d * ((w_min * l0 - l_cur) / l_cur * 0.42)
+                        if l_cur < 0.86 * l0 and l_cur > 1e-6:
+                            corr = d * ((0.86 * l0 - l_cur) / l_cur * 0.38)
                             pos[k][j] -= corr
                             pos[kn][j] += corr
-                        elif l_cur > w_max * l0:
-                            corr = d * ((l_cur - w_max * l0) / l_cur * 0.42)
+                        elif l_cur > 1.15 * l0:
+                            corr = d * ((l_cur - 1.15 * l0) / l_cur * 0.38)
                             pos[k][j] += corr
                             pos[kn][j] -= corr
                 for k in range(n_chain):
@@ -377,6 +465,7 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
                     for j in range(1, n_seg + 1):
                         parent_p = pos[k][j - 1]
                         p = pos[k][j]
+                        p_col_start = p.copy()
                         for ci_c, (ca, cb) in enumerate(caps_sub):
                             rc_n = node_rcoll[k, j, ci_c]
                             if rc_n > 0.0:
@@ -385,9 +474,9 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
                                 dist = diff.length
                                 if dist < rc_n:
                                     nrm = diff.normalized() if dist > 1e-5 else out_xy
-                                    if nrm.dot(out_xy) < 0.25:
-                                        nrm = (nrm + out_xy * (0.55 - nrm.dot(out_xy))).normalized()
-                                    p = q + nrm * rc_n
+                                    if nrm.dot(out_xy) < 0.0:
+                                        nrm = (nrm - out_xy * nrm.dot(out_xy) + out_xy * 0.30).normalized()
+                                    p = p + nrm * ((rc_n - dist) * 0.55)
                             rc_m = mid_rcoll[k, j, ci_c]
                             if rc_m > 0.0:
                                 pm = 0.5 * (parent_p + p)
@@ -396,12 +485,15 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
                                 distm = diffm.length
                                 if distm < rc_m:
                                     nrm = diffm.normalized() if distm > 1e-5 else out_xy
-                                    if nrm.dot(out_xy) < 0.25:
-                                        nrm = (nrm + out_xy * (0.55 - nrm.dot(out_xy))).normalized()
-                                    p = p + nrm * ((rc_m - distm) * 1.15)
+                                    if nrm.dot(out_xy) < 0.0:
+                                        nrm = (nrm - out_xy * nrm.dot(out_xy) + out_xy * 0.30).normalized()
+                                    p = p + nrm * ((rc_m - distm) * 0.45)
+                        col_d = p - p_col_start
+                        if col_d.length > 0.012 * Hm:
+                            p = p_col_start + col_d.normalized() * (0.012 * Hm)
                         if p.z < zmin + 0.015 * Hm:
                             p.z = zmin + 0.015 * Hm
-                        d_rest_seg = (Mp @ rest_in_pel[k][j] - Mp @ rest_in_pel[k][j - 1]).normalized()
+                        d_rest_seg = hdirs[k][j - 1].normalized()
                         u = p - parent_p
                         u = u.normalized() if u.length > 1e-6 else d_rest_seg
                         ang = d_rest_seg.angle(u)
@@ -419,24 +511,38 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
             for sub in range(1, substeps + 1):
                 alpha = sub / substeps
                 Mp = Mp0.lerp(Mp1, alpha)
-                r_pel_delta = Mp.to_3x3() @ pel_rest_inv.to_3x3()
-                grav_diff = (g_world - r_pel_delta @ g_world) * 0.85
+                hdirs, w_up, _ = hang_dirs(Mp)
+                grav_acc = grav_extra * w_up
                 caps_sub = [(a0.lerp(a1, alpha), b0.lerp(b1, alpha)) for (a0, b0), (a1, b1) in zip(c0, c1)]
-                old_pos = [[p.copy() for p in row] for row in pos]
+                vf_grid = [[Vector((0.0, 0.0, 0.0)) for _ in range(n_seg + 1)] for _ in range(n_chain)]
+                pp_grid = [[pos[k][j].copy() for j in range(n_seg + 1)] for k in range(n_chain)]
                 for k in range(n_chain):
                     pos[k][0] = Mp @ rest_in_pel[k][0]
                     vel[k][0] = Vector((0.0, 0.0, 0.0))
+                    pp_grid[k][0] = pos[k][0].copy()
                     for j in range(1, n_seg + 1):
-                        rest_seg = Mp @ rest_in_pel[k][j] - Mp @ rest_in_pel[k][j - 1]
-                        target = pos[k][j - 1] + rest_seg
+                        target = pos[k][j - 1] + hdirs[k][j - 1]
                         kj_stiff = stiff_base * (1.0 - 0.35 * (j / n_seg))
-                        acc = grav_diff + wind_acc + (target - pos[k][j]) * kj_stiff - vel[k][j] * damp
-                        vel[k][j] = vel[k][j] + acc * dt
-                        pos[k][j] = pos[k][j] + vel[k][j] * dt
-                project_constraints(Mp, caps_sub)
+                        acc = grav_acc + wind_acc + (target - pos[k][j]) * kj_stiff
+                        vf = (vel[k][j] + acc * dt) * math.exp(-damp * dt)
+                        vf_grid[k][j] = vf
+                        p_pr = pos[k][j] + vf * dt
+                        pp_grid[k][j] = p_pr
+                        pos[k][j] = p_pr.copy()
+                project_constraints(Mp, caps_sub, hdirs)
                 for k in range(n_chain):
                     for j in range(1, n_seg + 1):
-                        vel[k][j] = (pos[k][j] - old_pos[k][j]) / dt
+                        vf = vf_grid[k][j]
+                        corr = pos[k][j] - pp_grid[k][j]
+                        if corr.length > 1e-6:
+                            nc = corr.normalized()
+                            vn = vf.dot(nc)
+                            vn_out = (vf - nc * min(0.0, vn)) * 0.90
+                        else:
+                            vn_out = vf
+                        if vn_out.length > vmax:
+                            vn_out = vn_out.normalized() * vmax
+                        vel[k][j] = vn_out
 
         if is_loop:
             for _pass in range(3):
@@ -455,7 +561,8 @@ def _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_d
                     pos[k][0] = pel_mats[idx_f] @ rest_in_pel[k][0]
                     for j in range(1, n_seg + 1):
                         pos[k][j] = rec[idx_f][k][j] + gap[k][j] * w
-                project_constraints(pel_mats[idx_f], caps_per_fr[idx_f])
+                hdirs_b, _, _ = hang_dirs(pel_mats[idx_f])
+                project_constraints(pel_mats[idx_f], caps_per_fr[idx_f], hdirs_b)
                 rec[idx_f] = [[p.copy() for p in r] for r in pos]
             rec[n_frames] = [[p.copy() for p in r] for r in rec[0]]
         else:
@@ -524,9 +631,9 @@ def main():
     zmin = float(Vw[:, 2].min())
     Hm = float(Vw[:, 2].max() - zmin)
 
-    is_robe, z_top, z_lo_lim, zh, zk, za, leg_segs, non_arm, cloth_eval_idx = _detect_cloth(body, arm, Vw, zmin, Hm)
+    is_robe, full_robe, z_top, z_lo_lim, zh, zk, za, leg_segs, non_arm, cloth_eval_idx = _detect_cloth(body, arm, Vw, zmin, Hm)
     n_chain, n_seg, u_dirs, pts_chain, cloth_names = _build_chains_and_weights(
-        arm, body, Vw, Hm, is_robe, z_top, z_lo_lim, zh, zk, leg_segs, non_arm, cloth_eval_idx
+        arm, body, Vw, Hm, is_robe, full_robe, z_top, z_lo_lim, zh, zk, za, leg_segs, non_arm, cloth_eval_idx
     )
     _simulate_and_bake_clips(arm, Vw, Hm, is_robe, leg_segs, n_chain, n_seg, u_dirs, pts_chain, cloth_names)
 
