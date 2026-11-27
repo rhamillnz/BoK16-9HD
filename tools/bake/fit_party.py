@@ -310,7 +310,11 @@ for v in body.data.vertices:
     if abs(x) > 0.09 * Hm or z < Z(fneck - 0.07): continue
     m_face = ramp(z - (hz - 0.02 * Hm), 0.02 * Hm) * ramp((ny - 0.01 * Hm) - y, 0.02 * Hm)
     m_beard = (ramp((ny - 0.045 * Hm) - y, 0.025 * Hm) * (0.35 + 0.65 * ramp(z - Z(fneck - 0.07), 0.06 * Hm)) * ramp(0.07 * Hm - abs(x), 0.02 * Hm)) if z < hz else 0.0
-    m = max(m_face, m_beard)
+    # the neck as a whole (jaw sides, a hood or collar close around it) turns gradually from the neck up to the head,
+    # so a turning head does not slice its own jaw against cloth that stayed with the neck
+    rad = ((x * x) + (y - ny) ** 2) ** 0.5
+    m_neck = ramp(z - (hz - 0.05 * Hm), 0.05 * Hm) * ramp(0.085 * Hm - rad, 0.02 * Hm) if z < hz + 0.03 * Hm else 0.0
+    m = max(m_face, m_beard, m_neck)
     if m <= 0.01: continue
     ws = {e.group: e.weight for e in v.groups}
     for g in ws: ws[g] *= (1 - m)
@@ -352,6 +356,7 @@ SPINE = ('spine_01', 'spine_02', 'spine_03', 'neck_01')
 import math
 POSTURE = float(os.environ.get('POSTURE', '0.5'))      # share of the trunk's forward pitch kept (0.5 = half the stoop)
 POSTURE_BONES = ('spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head')
+COM = ('pelvis', 'spine_02', 'neck_01', 'Head')         # centre-of-mass proxy for balance
 UPPER = ('clavicle_l', 'clavicle_r', 'Head')
 k_up2 = float(os.environ.get('SHOULDER_EASE', '1.0'))   # share of the collarbones' and head's roll kept
 SPN = float(os.environ.get('SPINE_EASE', '1.0'))      # share of the reference's back and neck curve kept (the lean is kept)
@@ -435,12 +440,20 @@ for clip in clips:
         # feet: each ankle goes where the reference's is (around the hips, scaled) at the reference's height above the
         # floor, by bending that leg (two-bone IK in the knee's own plane); the foot keeps its own rotation
         def legs_ik(fix):
-            solve(Rw0, fix); Rw = dict(Rw0); targets = {}
-            Pt = Pw['pelvis'].translation; Ps = src.pose.bones['pelvis'].head
+            solve(Rw0, fix)
+            Rt = Pw['root'].translation.copy(); Rs = src.pose.bones['root'].head
+            if not full:
+                # balance: a taller trunk moves the body's weight back behind the feet (falling backwards), so the hips
+                # move (horizontally) until the centre of mass sits where the reference's does relative to the feet
+                cs = sum((src.pose.bones[n].head for n in COM), Vector()) / len(COM)
+                ct = sum((Pw[n].translation for n in COM), Vector()) / len(COM)
+                dlt = (Rt + KLEG * (cs - Rs)) - ct; dlt = dlt - U * dlt.dot(U)
+                fix = fix + dlt; solve(Rw0, fix)
+            Rw = dict(Rw0); targets = {}
             for t, c, f in LEGS:
                 H = Pw[t].translation.copy(); K = Pw[c].translation.copy(); A = Pw[f].translation.copy()
                 As = src.pose.bones[f].head
-                T = Pt + KLEG * (As - Ps)
+                T = Rt + KLEG * (As - Rs)          # feet are placed from the root, so moving the hips leaves them planted
                 hz = restH[f].dot(U) + KLEG * (As - restHS[f]).dot(U)
                 T = T + U * (hz - T.dot(U)); targets[f] = T
                 L1 = (K - H).length; L2 = (A - K).length; v = T - H
@@ -455,10 +468,10 @@ for clip in clips:
                 Rw[t] = R1 @ Rw0[t]; Rw[c] = R2 @ R1 @ Rw0[c]
             solve(Rw, fix)
             # a leg that cannot reach leaves its foot above the target: report how far, so the hips can come down
-            return max(0.0, max((Pw[f].translation - targets[f]).dot(U) for _, _, f in LEGS))
+            return max(0.0, max((Pw[f].translation - targets[f]).dot(U) for _, _, f in LEGS)), fix
         fix = Vector((0, 0, 0))
         for _ in range(3):
-            over = legs_ik(fix)
+            over, used = legs_ik(fix)
             if over < 0.002: break
             fix = fix - U * (over + 0.002)
         for n in order:
