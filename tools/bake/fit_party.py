@@ -261,12 +261,15 @@ if os.environ.get('ROBE') == '1':
     Wm[idx] /= np.maximum(Wm[idx].sum(axis=1, keepdims=True), 1e-6)
     # below the knee, the leg itself (shins and stockings showing under a shorter dress, ankles under a long one) stays
     # on the leg: only cloth hanging clear of the shin takes the blended skirt weights, with a soft edge between
-    segc = {x: (arm.matrix_world @ arm.data.bones['calf_' + x].head_local, arm.matrix_world @ arm.data.bones['calf_' + x].tail_local) for x in ('l', 'r')}
+    # (baggy stockings sit up to ~5.5% of the height from the bone; the protection reaches a little above the knee so
+    # legs showing under a knee-length hem keep their volume, then fades out where the skirt hangs clear)
+    segc = [(arm.matrix_world @ arm.data.bones[b + x].head_local, arm.matrix_world @ arm.data.bones[b + x].tail_local) for b in ('calf_', 'thigh_') for x in ('l', 'r')]
     for k, i in enumerate(idx):
         co = body.data.vertices[i].co
-        if co.z >= zk: continue
-        d = min((co - (h + (t - h) * min(1, max(0, intersect_point_line(co, h, t)[1])))).length for h, t in segc.values())
-        m = min(1.0, max(0.0, (d - 0.035 * Hm) / (0.025 * Hm)))
+        up = min(1.0, max(0.0, (zk + 0.12 * Hm - co.z) / (0.06 * Hm)))
+        if up <= 0: continue
+        d = min((co - (h + (t - h) * min(1, max(0, intersect_point_line(co, h, t)[1])))).length for h, t in segc)
+        m = 1 - up * (1 - min(1.0, max(0.0, (d - 0.055 * Hm) / (0.03 * Hm))))
         Wm[i] = m * Wm[i] + (1 - m) * W0[k]
     for i in idx:
         for gi, w in enumerate(Wm[i]):
