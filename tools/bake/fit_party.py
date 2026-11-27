@@ -326,7 +326,8 @@ arm.data.pose_position = 'POSE'
 # feet to the boot toe). Arms and hands copy the reference's absolute direction, which turns the A-pose arm into the
 # clip's arm. The hips travel by the leg-length ratio; each ankle is then placed where the reference's is (scaled, at
 # its height above the floor) by two-bone IK, so both feet plant instead of one sinking or hanging; the spine's bend is
-# CROUCH (default 0.6) keeps that share of the reference's hip drop, so they stand straighter (not death).
+# CROUCH (default 0.6) keeps that share of the reference's hip drop and POSTURE (default 0.5) that share of the trunk's
+# forward pitch, so they stand straighter than the stooping reference clips (not death).
 from mathutils import Matrix
 def rel(b): return (b.parent.matrix_local.inverted() @ b.matrix_local) if b.parent else b.matrix_local
 order = []
@@ -347,14 +348,21 @@ restzT = {n: (arm.matrix_world @ TB[n].head_local).z for n in FEET}; restzS = {n
 MW3i = arm.matrix_world.to_3x3().inverted()
 from mathutils import Quaternion
 U = (MW3i @ Vector((0, 0, 1))).normalized()          # up, in armature space
-SPINE = ('spine_01', 'spine_02', 'spine_03')
-SPN = float(os.environ.get('SPINE_EASE', '1.0'))      # share of the reference's spine bend and hip tilt kept
+SPINE = ('spine_01', 'spine_02', 'spine_03', 'neck_01')
+import math
+POSTURE = float(os.environ.get('POSTURE', '0.5'))      # share of the trunk's forward pitch kept (0.5 = half the stoop)
+POSTURE_BONES = ('spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head')
+UPPER = ('clavicle_l', 'clavicle_r', 'Head')
+k_up2 = float(os.environ.get('SHOULDER_EASE', '1.0'))   # share of the collarbones' and head's roll kept
+SPN = float(os.environ.get('SPINE_EASE', '1.0'))      # share of the reference's back and neck curve kept (the lean is kept)
 UPR = float(os.environ.get('CROUCH', '0.6'))          # share of the reference's hip drop kept: less crouch, straighter knees
 # Standing straighter means less crouch: the hips sit higher so the knees bend less. The trunk keeps the reference's
 # forward lean (easing it made the characters look as if they were falling backwards over their legs). The death clip
 # keeps its full motion so the body still lands flat.
 NOSTAND = ('death',)
 LEGS = [('thigh_' + x, 'calf_' + x, 'foot_' + x) for x in ('l', 'r')]
+FWD0 = TB['ball_l'].tail_local - TB['foot_l'].head_local + TB['ball_r'].tail_local - TB['foot_r'].head_local
+FWD0 = (FWD0 - U * FWD0.dot(U)).normalized()          # the character's front at rest, from the feet
 restH = {n: TB[n].head_local.copy() for n in order}; restHS = {n: SB[n].head_local.copy() for n in order}
 arm.animation_data_create(); src.animation_data_create(); made = []
 sc = bpy.context.scene
@@ -369,20 +377,43 @@ for clip in clips:
     for fr in range(f0, f1 + 1):
         sc.frame_set(fr)
         # target world rotations: arms absolute, the rest by the reference's movement from rest; the spine's bend
-        # relative to the pelvis can be eased toward straight by SPINE_EASE (children keep their own world rotations)
-        Ds = {}; Dn = {}; Rw0 = {}
         full = clip.name.lower().startswith(NOSTAND)
         k_up = 1.0 if full else UPR; k_sp = 1.0 if full else SPN
+        Ds = {n: src.pose.bones[n].matrix.to_3x3().normalized() @ restS[n].inverted() for n in order}
+        # trunk: the bend between spine and neck bones is eased toward straight (a rounded back and a head pushed forward
+        # read as a hunch), then the straightened trunk is tilted as a whole from the lower back so it keeps the
+        # reference's lean (pelvis to neck), which keeps the body balanced over the feet
+        Dn = {'pelvis': Ds['pelvis']}
+        qrel = {n: Quaternion().slerp((Ds[TB[n].parent.name].inverted() @ Ds[n]).to_quaternion(), k_sp).to_matrix() for n in SPINE}
+        def chain():
+            for n in SPINE: Dn[n] = Dn[TB[n].parent.name] @ qrel[n]
+        chain()
+        if k_sp < 1:
+            def tv(D):
+                v = Vector()
+                for n in SPINE[:3]: v += (D[n] @ restT[n]).col[1] * TB[n].length
+                return v
+            C = tv(Dn).rotation_difference(tv(Ds)).to_matrix()
+            qrel['spine_01'] = (Dn['pelvis'].inverted() @ C @ Dn['pelvis']) @ qrel['spine_01']
+            chain()
+        # shoulders rolled forward and a head tipped down also read as a hunch: ease the collarbones and the head
+        # toward their rest relative to the (straightened) trunk; the arms keep their own swing
+        for n in UPPER:
+            par = TB[n].parent.name
+            Dn[n] = Dn[par] @ Quaternion().slerp((Ds[par].inverted() @ Ds[n]).to_quaternion(), k_up2 if not full else 1.0).to_matrix()
+        Rw0 = {}
         for n in order:
-            Rs = src.pose.bones[n].matrix.to_3x3().normalized(); Ds[n] = Rs @ restS[n].inverted()
-            if ARMS.match(n): Rw0[n] = Rs; continue
-            D = Ds[n]
-            if n in SPINE:
-                par = TB[n].parent.name
-                D = Dn[par] @ Quaternion().slerp((Ds[par].inverted() @ D).to_quaternion(), k_sp).to_matrix()
-            elif n == 'pelvis' and k_sp < 1:
-                D = Quaternion().slerp(D.to_quaternion(), k_sp).to_matrix()
-            Dn[n] = D; Rw0[n] = D @ restT[n]
+            if ARMS.match(n): Rw0[n] = src.pose.bones[n].matrix.to_3x3().normalized()
+            else: Rw0[n] = Dn.get(n, Ds[n]) @ restT[n]
+        # posture: the reference's clips stoop (trunk pitched forward, head down); take out part of each trunk bone's
+        # forward pitch against the vertical, about the character's own side-to-side axis, so they stand taller
+        if POSTURE < 1 and not full:
+            f = Dn['pelvis'] @ FWD0; f = (f - U * f.dot(U)).normalized()   # the character's front this frame
+            ax = f.cross(U).normalized()                                   # turning about it tips a bone from front to up
+            for n in POSTURE_BONES:
+                d = Rw0[n].col[1]
+                pitch = math.atan2(d.dot(f), d.dot(U))                      # + = leaning forward
+                if pitch > 0: Rw0[n] = Matrix.Rotation(pitch * (1 - POSTURE), 3, ax) @ Rw0[n]
         Pw = {}; basis = {}
         def solve(Rw, fix=None):
             for n in order:
