@@ -371,7 +371,12 @@ NOSTAND = ('death',)
 LEGS = [('thigh_' + x, 'calf_' + x, 'foot_' + x) for x in ('l', 'r')]
 FWD0 = TB['ball_l'].tail_local - TB['foot_l'].head_local + TB['ball_r'].tail_local - TB['foot_r'].head_local
 FWD0 = (FWD0 - U * FWD0.dot(U)).normalized()          # the character's front at rest, from the feet
+SIDE0 = FWD0.cross(U).normalized()                    # the knees' hinge axis at rest
+def frame(x, y):
+    x = x.normalized(); y = (y - x * y.dot(x)).normalized()
+    return Matrix((x, y, x.cross(y))).transposed()
 restH = {n: TB[n].head_local.copy() for n in order}; restHS = {n: SB[n].head_local.copy() for n in order}
+HIPW = (restH['thigh_l'] - restH['thigh_r']).dot(SIDE0) / (restHS['thigh_l'] - restHS['thigh_r']).dot(SIDE0)   # hip-width ratio
 arm.animation_data_create(); src.animation_data_create(); made = []
 sc = bpy.context.scene
 for pb in arm.pose.bones: pb.rotation_mode = 'QUATERNION'
@@ -458,16 +463,26 @@ for clip in clips:
                 As = src.pose.bones[f].head
                 T = Rt + KLEG * (As - Rs)          # feet are placed from the root, so moving the hips leaves them planted
                 hz = restH[f].dot(U) + KLEG * (As - restHS[f]).dot(U)
+                # stance width: the reference's foot spacing scaled by hip width (not leg length), so wide-hipped models
+                # do not walk with their feet drawn in under them (legs angled in, knees knocking)
+                sd = Pw['root'].to_3x3() @ TB['root'].matrix_local.to_3x3().inverted() @ SIDE0
+                T = T + sd * ((As - Rs).dot(sd) * (HIPW - KLEG))
                 T = T + U * (hz - T.dot(U)); targets[f] = T
                 L1 = (K - H).length; L2 = (A - K).length; v = T - H
                 d = min(max(v.length, abs(L1 - L2) + 1e-4), (L1 + L2) * 0.9995); vn = v.normalized()
-                pole = (K - H) - vn * (K - H).dot(vn)
-                if pole.length < 1e-6: pole = Pw[c].to_3x3() @ Vector((0, 0, 1)); pole = pole - vn * pole.dot(vn)
-                pole.normalize()
+                # the knee is a hinge: its axis is the thigh's own side axis (carried from rest), the knee bends toward
+                # the thigh's front, and thigh and shin both turn so they keep that one axis (no sideways knee)
+                Dt = Rw0[t] @ restT[t].inverted()
+                hinge = Dt @ SIDE0; front = Dt @ FWD0
+                pole = hinge.cross(vn)
+                if pole.dot(front) < 0: pole = -pole
+                pole.normalize(); hn = vn.cross(pole).normalized()
+                if hn.dot(hinge) < 0: hn = -hn
                 a = (L1 * L1 + d * d - L2 * L2) / (2 * d); h = max(L1 * L1 - a * a, 0) ** 0.5
                 K2 = H + vn * a + pole * h; A2 = H + vn * d
-                R1 = (K - H).rotation_difference(K2 - H).to_matrix()
-                R2 = (R1 @ (A - K)).rotation_difference(A2 - K2).to_matrix()
+                R1 = frame(K2 - H, hn) @ frame(K - H, hinge).transposed()
+                hc = R1 @ (Rw0[c] @ restT[c].inverted() @ SIDE0)
+                R2 = frame(A2 - K2, hn) @ frame(R1 @ (A - K), hc).transposed()
                 Rw[t] = R1 @ Rw0[t]; Rw[c] = R2 @ R1 @ Rw0[c]
             solve(Rw, fix)
             # a leg that cannot reach leaves its foot above the target: report how far, so the hips can come down
