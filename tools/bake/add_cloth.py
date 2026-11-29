@@ -69,14 +69,25 @@ def _common_setup(body, arm, Vw):
     ]
     sx_l = 1.0 if (M @ TB['thigh_l'].head_local).x >= 0.0 else -1.0
 
-    adj = [[] for _ in range(len(Vw))]
+    adj_sets = [set() for _ in range(len(Vw))]
     for poly in body.data.polygons:
         vs = list(poly.vertices)
         for a_v, b_v in zip(vs, vs[1:] + vs[:1]):
-            if b_v not in adj[a_v]:
-                adj[a_v].append(b_v)
-            if a_v not in adj[b_v]:
-                adj[b_v].append(a_v)
+            adj_sets[a_v].add(b_v)
+            adj_sets[b_v].add(a_v)
+    pos_buckets = {}
+    for i, co_w in enumerate(Vw):
+        pk = (int(round(float(co_w[0]) * 10000)), int(round(float(co_w[1]) * 10000)), int(round(float(co_w[2]) * 10000)))
+        pos_buckets.setdefault(pk, []).append(i)
+    for vis in pos_buckets.values():
+        if len(vis) >= 2:
+            merged = set(vis)
+            for vi in vis:
+                merged.update(adj_sets[vi])
+            for vi in vis:
+                adj_sets[vi] = set(merged)
+                adj_sets[vi].discard(vi)
+    adj = [list(s) for s in adj_sets]
 
     return {
         'arm_g': arm_g,
@@ -914,14 +925,75 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
     bm.verts.ensure_lookup_table()
     bm.faces.ensure_lookup_table()
 
+    # Detach any pinch vertex shared between boot component(s) and the robe (or left vs right boot)
+    for v in list(bm.verts):
+        side_groups = {f[boot_side_layer] for f in v.link_faces}
+        if len(side_groups) < 2:
+            continue
+        keep_sg = -1 if -1 in side_groups else min(side_groups)
+        for sg in sorted(side_groups):
+            if sg == keep_sg:
+                continue
+            vn_p = bm.verts.new(v.co)
+            vn_p[orig_vi_layer] = v[orig_vi_layer]
+            for gk, gw in v[deform_layer].items():
+                vn_p[deform_layer][gk] = gw
+            faces_sg = [f for f in list(v.link_faces) if f[boot_side_layer] == sg]
+            for f_old in faces_sg:
+                vs_new = [vn_p if fv == v else fv for fv in f_old.verts]
+                uvs_old = [lp[uv_layer].uv.copy() for lp in f_old.loops] if uv_layer is not None else None
+                ofi_old = f_old[orig_fi_layer]
+                bsi_old = f_old[boot_side_layer]
+                bm.faces.remove(f_old)
+                try:
+                    f_new = bm.faces.new(vs_new)
+                    f_new[orig_fi_layer] = ofi_old
+                    f_new[boot_side_layer] = bsi_old
+                    if uvs_old is not None:
+                        for lp, uvc in zip(f_new.loops, uvs_old):
+                            lp[uv_layer].uv = uvc
+                except ValueError:
+                    pass
+
+    bm.verts.index_update()
+    bm.faces.index_update()
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+
+    belt_f = float(GCFG.get('belt', 0.54))
+    z_top = zmin + (belt_f - 0.020) * Hm
     cloth_gs = {g.index for g in body.vertex_groups if g.name.startswith('cloth_')}
     lower_leg_gs = {
-        gid[n] for n in ('thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r')
+        gid[n] for n in ('root', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r')
         if n in gid
     }
-    robe_hem_gids = [gid.get(f'cloth_robe_{k}_2') for k in range(8)]
+    pel_gid = gid.get('pelvis')
+    robe_chain_gids = [[gid.get(f'cloth_robe_{k}_{j}') for j in range(3)] for k in range(8)]
 
-    # Clean cloth & cross-leg weights on existing boot vertices; cap each boot low at collar height
+    img_tex = None
+    for mat in me.materials:
+        if mat and mat.use_nodes and mat.node_tree:
+            for nd in mat.node_tree.nodes:
+                if nd.type == 'TEX_IMAGE' and nd.image is not None and nd.image.size[0] > 0:
+                    img_tex = nd.image
+                    break
+        if img_tex is not None:
+            break
+    if img_tex is None:
+        img_tex = next((im for im in bpy.data.images if im.size[0] > 0 and len(im.pixels) > 0), None)
+    px_arr = None
+    if img_tex is not None and len(img_tex.pixels) > 0:
+        px_arr = np.array(img_tex.pixels[:], dtype=np.float32).reshape((img_tex.size[1], img_tex.size[0], 4))
+
+    def _sample_uv(uv):
+        if px_arr is None:
+            return np.array([0.15, 0.12, 0.10], dtype=np.float32)
+        h_i, w_i, _ = px_arr.shape
+        ui = min(w_i - 1, max(0, int((uv.x % 1.0) * w_i)))
+        vi = min(h_i - 1, max(0, int((uv.y % 1.0) * h_i)))
+        return px_arr[vi, ui, :3]
+
+    # Clean cloth & cross-leg weights on existing boot vertices; remap black AO collar UVs and build smooth leather upper shaft + cap
     sleeve_v_axis = {}
     n_sleeve_polys = 0
     boot_vert_ids = set()
@@ -953,6 +1025,52 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
                     dv[gid[f'foot_{s_tag}']] = 1.0
 
         a_bot, a_top = ank_segs[s_tag]
+        uvs_tri = None
+        med_luma = 0.0
+        if uv_layer is not None:
+            mid_recs = []
+            for f in s_faces:
+                fc = bm_w @ f.calc_center_median()
+                zf = (fc.z - zmin) / Hm
+                nz = (nm_w @ f.normal).normalized().z
+                if not (0.020 <= zf <= 0.056 and -0.20 <= nz <= 0.60 and len(f.loops) >= 3):
+                    continue
+                u3 = [lp[uv_layer].uv.copy() for lp in f.loops[:3]]
+                span = max((u3[1] - u3[0]).length, (u3[2] - u3[0]).length)
+                if span < 1e-4:
+                    continue
+                uv_c = (u3[0] + u3[1] + u3[2]) / 3.0
+                rgb = _sample_uv(uv_c)
+                luma = float(np.mean(rgb))
+                mid_recs.append((luma, rgb, u3, span))
+            clean_recs = [r for r in mid_recs if 0.065 < r[0] < 0.45]
+            use_recs = clean_recs if clean_recs else mid_recs
+            if use_recs:
+                med_rgb = np.median([r[1] for r in use_recs], axis=0)
+                med_luma = float(np.mean(med_rgb))
+                best_r = min(use_recs, key=lambda r: float(np.linalg.norm(r[1] - med_rgb)) - 0.01 * min(r[3], 0.05))
+                uvs_tri = best_r[2]
+
+        def _patch_uv(ang):
+            if uvs_tri is None:
+                return Vector((0.0, 0.0))
+            w0 = 0.34 + 0.18 * math.cos(ang)
+            w1 = 0.33 + 0.18 * math.sin(ang)
+            w2 = 1.0 - w0 - w1
+            return uvs_tri[0] * w0 + uvs_tri[1] * w1 + uvs_tri[2] * w2
+
+        if uv_layer is not None and uvs_tri is not None and med_luma > 0.11:
+            for f in s_faces:
+                for lp in f.loops:
+                    vw_p = bm_w @ lp.vert.co
+                    if vw_p.z <= zmin + 0.052 * Hm:
+                        continue
+                    luma_lp = float(np.mean(_sample_uv(lp[uv_layer].uv)))
+                    if luma_lp < 0.62 * med_luma or luma_lp < 0.085:
+                        qv, _ = _seg_closest(vw_p, a_bot, a_top)
+                        ang_v = math.atan2(vw_p.x - qv.x, -(vw_p.y - qv.y))
+                        lp[uv_layer].uv = _patch_uv(ang_v)
+
         edge_recs = {}
         for f in s_faces:
             loops = list(f.loops)
@@ -966,7 +1084,7 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
                 uvb = lp_nxt[uv_layer].uv.copy() if uv_layer is not None else Vector((0.0, 0.0))
                 edge_recs.setdefault(ek, []).append((va, vb, ka, kb, uva, uvb))
 
-        ring_verts = {0: {}}
+        ring_verts = {0: {}, 1: {}}
         bedge_list = []
         for recs in edge_recs.values():
             if len(recs) != 1:
@@ -984,44 +1102,44 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
             continue
 
         z_col_max = max((bm_w @ v0.co).z for v0 in ring_verts[0].values())
-        z_cap_top = min(zmin + 0.120 * Hm, max(z_col_max + 0.016 * Hm, z_hem + 0.046 * Hm))
+        z_cap_top = max(z_col_max + 0.014 * Hm, zmin + 0.122 * Hm)
         az_span = max(a_top.z - a_bot.z, 1e-5)
 
         g_calf = gid.get(f'calf_{s_tag}')
         g_foot = gid.get(f'foot_{s_tag}')
-        ring_verts[1] = {}
+
+        def _set_shaft_w(vn_s, w_calf):
+            if g_calf is not None and g_foot is not None:
+                vn_s[deform_layer][g_calf] = w_calf
+                vn_s[deform_layer][g_foot] = 1.0 - w_calf
+            elif g_calf is not None:
+                vn_s[deform_layer][g_calf] = 1.0
+            elif g_foot is not None:
+                vn_s[deform_layer][g_foot] = 1.0
+
+        t_top = min(0.92, max(0.0, (z_cap_top - a_bot.z) / az_span))
+        q_top = a_bot.lerp(a_top, t_top)
+
+        ang_by_k = {}
         for kv, v0 in ring_verts[0].items():
             p0_w = bm_w @ v0.co
-            z_r1 = max(p0_w.z + 0.004 * Hm, 0.5 * (p0_w.z + z_cap_top))
-            t1 = min(0.85, max(0.0, (z_r1 - a_bot.z) / az_span))
-            q1 = a_bot.lerp(a_top, t1)
+            z_r1 = max(p0_w.z + 0.005 * Hm, 0.45 * p0_w.z + 0.55 * z_cap_top)
+            t_v1 = min(0.90, max(0.0, (z_r1 - a_bot.z) / az_span))
+            q1 = a_bot.lerp(a_top, t_v1)
             rad0 = Vector((p0_w.x - q1.x, p0_w.y - q1.y, 0.0))
-            if rad0.length > 1e-6:
-                rlen = min(rad0.length * 0.72, 0.025 * Hm)
-                rad_r = rad0.normalized() * rlen
-            else:
-                rad_r = Vector((0.0, 0.0, 0.0))
-            p_rw = Vector((q1.x + rad_r.x, q1.y + rad_r.y, z_r1))
-            vn = bm.verts.new(bm_inv @ p_rw)
-            vn[orig_vi_layer] = -1
-            if g_calf is not None and g_foot is not None:
-                vn[deform_layer][g_calf] = 0.75
-                vn[deform_layer][g_foot] = 0.25
-            elif g_calf is not None:
-                vn[deform_layer][g_calf] = 1.0
-            ring_verts[1][kv] = vn
             rn_dir = rad0.normalized() if rad0.length > 1e-6 else Vector((1.0, 0.0, 0.0))
-            sleeve_v_axis[vn] = (nm_inv @ rn_dir).normalized()
+            ang_by_k[kv] = math.atan2(rn_dir.x, -rn_dir.y)
+            r1 = min(max(rad0.length * 0.52, 0.012 * Hm), 0.017 * Hm)
+            p1_w = Vector((q1.x + rn_dir.x * r1, q1.y + rn_dir.y * r1, z_r1))
+            vn1 = bm.verts.new(bm_inv @ p1_w)
+            vn1[orig_vi_layer] = -1
+            _set_shaft_w(vn1, 0.65)
+            ring_verts[1][kv] = vn1
+            sleeve_v_axis[vn1] = (nm_inv @ rn_dir).normalized()
 
-        t_top = min(0.85, max(0.0, (z_cap_top - a_bot.z) / az_span))
-        q_top = a_bot.lerp(a_top, t_top)
         v_cap = bm.verts.new(bm_inv @ Vector((q_top.x, q_top.y, z_cap_top)))
         v_cap[orig_vi_layer] = -1
-        if g_calf is not None and g_foot is not None:
-            v_cap[deform_layer][g_calf] = 0.75
-            v_cap[deform_layer][g_foot] = 0.25
-        elif g_calf is not None:
-            v_cap[deform_layer][g_calf] = 1.0
+        _set_shaft_w(v_cap, 0.75)
         sleeve_v_axis[v_cap] = (nm_inv @ Vector((0.0, 0.0, 1.0))).normalized()
 
         def _make_face_checked(v_seq, uv_seq, out_ref):
@@ -1053,32 +1171,42 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
             out_dir.z = 0.0
             if out_dir.length < 1e-6:
                 out_dir = Vector((0.0, -1.0, 0.0))
-            va1 = ring_verts[1][ka]
-            vb1 = ring_verts[1][kb]
-            if _make_face_checked([vb0, va0, va1, vb1], [uvb, uva, uva, uvb], out_dir) is not None:
+            va1, vb1 = ring_verts[1][ka], ring_verts[1][kb]
+            if uvs_tri is not None:
+                uva_c = _patch_uv(ang_by_k[ka])
+                uvb_c = _patch_uv(ang_by_k[kb])
+                uv_cap = _patch_uv(0.5 * (ang_by_k[ka] + ang_by_k[kb]))
+                uva0_u = uva_c if med_luma > 0.11 else uva
+                uvb0_u = uvb_c if med_luma > 0.11 else uvb
+            else:
+                uva_c, uvb_c, uv_cap = uva, uvb, 0.5 * (uva + uvb)
+                uva0_u, uvb0_u = uva, uvb
+            if _make_face_checked([vb0, va0, va1, vb1], [uvb0_u, uva0_u, uva_c, uvb_c], out_dir) is not None:
                 n_sleeve_polys += 1
-            uvm = 0.5 * (uva + uvb)
-            if _make_face_checked([vb1, va1, v_cap], [uvb, uva, uvm], Vector((0.0, 0.0, 1.0))) is not None:
+            if _make_face_checked([vb1, va1, v_cap], [uvb_c, uva_c, uv_cap], Vector((0.0, 0.0, 1.0))) is not None:
                 n_sleeve_polys += 1
 
-    # Transfer any residual leg/foot weights on main robe outer-hem-lip verts to cloth_robe_*_2
+    # Transfer any residual leg/foot/root weights on main robe tube vertices up to waist onto cloth_robe_*_*
     hem_cleaned = 0
-    if all(g is not None for g in robe_hem_gids):
+    if all(g is not None for row in robe_chain_gids for g in row):
         for v in bm.verts:
             if v.index in boot_vert_ids or v[orig_vi_layer] < 0:
                 continue
             pw = bm_w @ v.co
-            if pw.z >= z_hem + 0.045 * Hm:
+            if pw.z >= z_top - 0.030 * Hm:
                 continue
             dv = v[deform_layer]
-            leg_w = sum(w for g, w in dv.items() if g in lower_leg_gs)
+            strip_set = set(lower_leg_gs)
+            if pel_gid is not None and pw.z < z_top - 0.14 * Hm:
+                strip_set.add(pel_gid)
+            leg_w = sum(w for g, w in dv.items() if g in strip_set)
             if leg_w <= 1e-4:
                 continue
             cloth_w = sum(w for g, w in dv.items() if g in cloth_gs)
-            if cloth_w + leg_w <= 0.4:
+            if cloth_w + leg_w <= 0.35 and pw.z >= z_hem + 0.055 * Hm:
                 continue
             for gl in list(dv.keys()):
-                if gl in lower_leg_gs:
+                if gl in strip_set:
                     del dv[gl]
             ang = math.atan2(pw.x - cx, -(pw.y - cy)) % (2.0 * math.pi)
             fk = ang / (2.0 * math.pi / 8.0)
@@ -1087,10 +1215,23 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
             ak = fk - math.floor(fk)
             wk1 = ak * ak * (3.0 - 2.0 * ak)
             wk0 = 1.0 - wk1
+            s_h = min(1.0, max(0.0, (z_top - pw.z) / max(z_top - z_hem, 1e-4)))
+            seg_f = min(2.0 - 1e-4, max(0.0, s_h * 3.0 - 0.25))
+            j0 = int(math.floor(seg_f))
+            j1 = min(2, j0 + 1)
+            wj1 = seg_f - j0
+            wj0 = 1.0 - wj1
             for kk, wk in ((k0, wk0), (k1, wk1)):
-                if wk > 1e-4:
-                    gk = robe_hem_gids[kk]
+                if wk <= 1e-4:
+                    continue
+                if j0 == j1 or wj1 < 1e-4:
+                    gk = robe_chain_gids[kk][j0]
                     dv[gk] = dv.get(gk, 0.0) + leg_w * wk
+                else:
+                    gk0 = robe_chain_gids[kk][j0]
+                    gk1 = robe_chain_gids[kk][j1]
+                    dv[gk0] = dv.get(gk0, 0.0) + leg_w * wk * wj0
+                    dv[gk1] = dv.get(gk1, 0.0) + leg_w * wk * wj1
             tot_w = sum(dv.values())
             if tot_w > 1e-6:
                 for gk in list(dv.keys()):
@@ -1179,7 +1320,7 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
 
     eff_map = {}
     ws_map = {}
-    max_fw = 1.01 if (is_long_robe and robe_boot_verts) else (0.92 if is_long_robe else 0.12)
+    max_fw = 1.01 if is_long_robe else 0.12
     for i in non_arm:
         if i in robe_boot_verts:
             continue
@@ -1192,20 +1333,13 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
         if sum(w for g, w in ws.items() if g in foot_set) > max_fw:
             continue
         d_leg = min((co - _seg_closest(co, a, b)[0]).length for a, b in leg_segs)
-        if is_long_robe and robe_boot_verts:
+        if is_long_robe:
             c_share = 1.0
-        elif is_long_robe:
-            cz = fast_center(co.z)
-            d_shoe = min((co - _seg_closest(co, sa, sb)[0]).length for sa, sb in shoe_segs)
-            on_boot_cuff = (abs(co.x - cz.x) > 0.036 * Hm) and (d_shoe < 0.058 * Hm)
-            if on_boot_cuff:
-                c_share = _ramp(co.z - z_hard_lo, 0.042 * Hm) * (0.30 + 0.70 * _ramp(d_shoe - 0.034 * Hm, 0.024 * Hm))
-            else:
-                c_share = _ramp(co.z - z_hard_lo, 0.014 * Hm)
+            belt_fade = _ramp(z_top - co.z, 0.040 * Hm)
         else:
             hem_fade = _ramp(co.z - z_hard_lo, 0.025 * Hm)
             c_share = hem_fade * _ramp(d_leg - 0.052 * Hm, 0.042 * Hm)
-        belt_fade = _ramp(z_top - co.z, 0.032 * Hm)
+            belt_fade = _ramp(z_top - co.z, 0.032 * Hm)
         eff = c_share * belt_fade
         if eff > 0.01:
             eff_map[i] = eff
@@ -1223,7 +1357,8 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
     for k, th in enumerate(thetas):
         zs_k = [
             Vw[i, 2] for i in eff_map
-            if abs(((math.atan2(Vw[i, 0] - c_mid.x, -(Vw[i, 1] - c_mid.y)) - th + math.pi) % (2.0 * math.pi)) - math.pi) < (math.pi / n_robe) * 1.3
+            if (not is_long_robe or Vw[i, 2] >= z_hem - 0.005 * Hm)
+            and abs(((math.atan2(Vw[i, 0] - c_mid.x, -(Vw[i, 1] - c_mid.y)) - th + math.pi) % (2.0 * math.pi)) - math.pi) < (math.pi / n_robe) * 1.3
         ]
         raw_zbot.append(float(np.percentile(zs_k, 5)) if len(zs_k) >= 6 else (z_hem + 0.015 * Hm))
     z_bots = [
@@ -1400,18 +1535,31 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
             return 0.35
         if k in (2, 6):
             return 0.85
+        if is_long_robe and k in (3, 5):
+            return 0.78
         return 0.55
 
     rest_right = Vector((1.0, 0.0, 0.0))
 
-    # Rest-distance-proportional radii on 6 side-aware curtain capsules (thigh l/r, calf l/r, foot l/r)
+    # Rest-distance-proportional radii on 6 side-aware curtain capsules (thigh l/r, calf l/r, heel-to-ball foot l/r)
+    if is_long_robe:
+        def _heel_to_ball(fl_p, bh_p, bt_p):
+            bm_p = bh_p.lerp(bt_p, 0.55)
+            uf = bm_p - fl_p
+            uf = uf.normalized() if uf.length > 1e-6 else Vector((0.0, -1.0, 0.0))
+            return (fl_p - uf * (0.042 * Hm), bm_p)
+        rest_foot_l = _heel_to_ball(M @ TB['foot_l'].head_local, M @ TB['ball_l'].head_local, M @ TB['ball_l'].tail_local)
+        rest_foot_r = _heel_to_ball(M @ TB['foot_r'].head_local, M @ TB['ball_r'].head_local, M @ TB['ball_r'].tail_local)
+    else:
+        rest_foot_l = (M @ TB['foot_l'].head_local, (M @ TB['ball_l'].head_local).lerp(M @ TB['ball_l'].tail_local, 0.65))
+        rest_foot_r = (M @ TB['foot_r'].head_local, (M @ TB['ball_r'].head_local).lerp(M @ TB['ball_r'].tail_local, 0.65))
     rest_caps = [
         (M @ TB['thigh_l'].head_local, M @ TB['thigh_l'].tail_local),
         (M @ TB['thigh_r'].head_local, M @ TB['thigh_r'].tail_local),
         (M @ TB['calf_l'].head_local,  M @ TB['calf_l'].tail_local),
         (M @ TB['calf_r'].head_local,  M @ TB['calf_r'].tail_local),
-        (M @ TB['foot_l'].head_local,  (M @ TB['ball_l'].head_local).lerp(M @ TB['ball_l'].tail_local, 0.65)),
-        (M @ TB['foot_r'].head_local,  (M @ TB['ball_r'].head_local).lerp(M @ TB['ball_r'].tail_local, 0.65)),
+        rest_foot_l,
+        rest_foot_r,
     ]
     r_fracs = {1: (0.88, 0.054 * Hm, 0.084 * Hm), 2: (0.90, 0.050 * Hm, 0.076 * Hm), 3: (0.90, 0.048 * Hm, 0.070 * Hm)}
     node_rcoll = np.zeros((n_tot, n_seg + 1, 6))
@@ -1431,11 +1579,15 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                 q, _ = _curtain_seg(p_n, ca, cb, rest_right, ls_k)
                 dn = (p_n - q).length
                 rc = min(max(dn * 0.94, 0.050 * Hm), 0.074 * Hm) if ci_c >= 4 else min(max(dn * fr_m, rmin), rmax)
+                if is_long_robe and ci_c >= 2 and j >= 2:
+                    rc = max(rc, 0.056 * Hm)
                 node_rcoll[k, j, ci_c] = min(dn - 0.002 * Hm, rc) if dn > 0.012 * Hm else 0.0
                 if j >= 2:
                     qm, _ = _curtain_seg(p_m, ca, cb, rest_right, ls_k)
                     dm = (p_m - qm).length
                     rcm = min(max(dm * 0.92, 0.048 * Hm), 0.072 * Hm) if ci_c >= 4 else min(max(dm * fr_m, rmin), rmax)
+                    if is_long_robe and ci_c >= 2 and j >= 2:
+                        rcm = max(rcm, 0.054 * Hm)
                     mid_rcoll[k, j, ci_c] = min(dm - 0.002 * Hm, rcm) if dm > 0.012 * Hm else 0.0
 
     rest_local = {n: TB[n].matrix_local.copy() for row in all_names for n in row}
@@ -1481,7 +1633,7 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
         pb.rotation_mode = 'QUATERNION'
     sc = bpy.context.scene
 
-    gait_wind = {'walk': 0.18, 'run': 0.55, 'sprint': 0.95}
+    gait_wind = {'walk': 0.10, 'run': 0.24, 'sprint': 0.34} if is_long_robe else {'walk': 0.18, 'run': 0.55, 'sprint': 0.95}
     max_cone = math.radians(58.0)
 
     for act in sorted(bpy.data.actions, key=lambda a: a.name):
@@ -1496,6 +1648,7 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
 
         pel_mats = []
         caps_per_fr = []
+        guards_per_fr = []
         fwd_per_fr = []
         ft_sep_per_fr = []
         for fr in range(f0, f1 + 1):
@@ -1513,13 +1666,44 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
             fl_h = M @ arm.pose.bones['foot_l'].head
             fr_h = M @ arm.pose.bones['foot_r'].head
             ft_sep_per_fr.append(math.hypot(fl_h.x - fr_h.x, fl_h.y - fr_h.y) / Hm)
+            bl_h = M @ arm.pose.bones['ball_l'].head
+            bl_t = M @ arm.pose.bones['ball_l'].tail
+            br_h = M @ arm.pose.bones['ball_r'].head
+            br_t = M @ arm.pose.bones['ball_r'].tail
+            if is_long_robe:
+                fl_bm = bl_h.lerp(bl_t, 0.55)
+                fl_uf = (fl_bm - fl_h).normalized() if (fl_bm - fl_h).length > 1e-6 else Vector((0.0, -1.0, 0.0))
+                fr_bm = br_h.lerp(br_t, 0.55)
+                fr_uf = (fr_bm - fr_h).normalized() if (fr_bm - fr_h).length > 1e-6 else Vector((0.0, -1.0, 0.0))
+                foot_cap_l = (fl_h - fl_uf * (0.042 * Hm), fl_bm)
+                foot_cap_r = (fr_h - fr_uf * (0.042 * Hm), fr_bm)
+                cl_h = M @ arm.pose.bones['calf_l'].head
+                cr_h = M @ arm.pose.bones['calf_r'].head
+                ul_sh = (cl_h - fl_h).normalized() if (cl_h - fl_h).length > 1e-6 else Vector((0.0, 0.0, 1.0))
+                ur_sh = (cr_h - fr_h).normalized() if (cr_h - fr_h).length > 1e-6 else Vector((0.0, 0.0, 1.0))
+                guards_per_fr.append([
+                    (fl_h + ul_sh * (0.024 * Hm), 0.076 * Hm),
+                    (fl_h + ul_sh * (0.056 * Hm), 0.080 * Hm),
+                    (fl_h + ul_sh * (0.095 * Hm), 0.070 * Hm),
+                    (fl_h - fl_uf * (0.045 * Hm) + ul_sh * (0.020 * Hm), 0.078 * Hm),
+                    (fl_h + fl_uf * (0.034 * Hm) + ul_sh * (0.018 * Hm), 0.064 * Hm),
+                    (fr_h + ur_sh * (0.024 * Hm), 0.076 * Hm),
+                    (fr_h + ur_sh * (0.056 * Hm), 0.080 * Hm),
+                    (fr_h + ur_sh * (0.095 * Hm), 0.070 * Hm),
+                    (fr_h - fr_uf * (0.045 * Hm) + ur_sh * (0.020 * Hm), 0.078 * Hm),
+                    (fr_h + fr_uf * (0.034 * Hm) + ur_sh * (0.018 * Hm), 0.064 * Hm),
+                ])
+            else:
+                foot_cap_l = (fl_h, bl_h.lerp(bl_t, 0.65))
+                foot_cap_r = (fr_h, br_h.lerp(br_t, 0.65))
+                guards_per_fr.append([])
             caps_per_fr.append([
                 (M @ arm.pose.bones['thigh_l'].head, M @ arm.pose.bones['thigh_l'].tail),
                 (M @ arm.pose.bones['thigh_r'].head, M @ arm.pose.bones['thigh_r'].tail),
                 (M @ arm.pose.bones['calf_l'].head,  M @ arm.pose.bones['calf_l'].tail),
                 (M @ arm.pose.bones['calf_r'].head,  M @ arm.pose.bones['calf_r'].tail),
-                (fl_h, (M @ arm.pose.bones['ball_l'].head).lerp(M @ arm.pose.bones['ball_l'].tail, 0.65)),
-                (fr_h, (M @ arm.pose.bones['ball_r'].head).lerp(M @ arm.pose.bones['ball_r'].tail, 0.65)),
+                foot_cap_l,
+                foot_cap_r,
             ])
 
         pos = [[pel_mats[0] @ rest_in_pel[k][j] for j in range(len(rest_in_pel[k]))] for k in range(n_tot)]
@@ -1530,12 +1714,22 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
         wind_mag = gait_wind.get(cname, 0.0)
         stiff_base = 7.2 if use_stand_sim else 10.5
         damp = 13.5 if use_stand_sim else 12.5
-        grav_extra = Vector((0.0, 0.0, -9.81)) * (0.85 if use_stand_sim else 0.35)
+        grav_extra = Vector((0.0, 0.0, -9.81)) * (0.85 if use_stand_sim else (0.65 if is_long_robe else 0.35))
         vmax = 1.8 * Hm
+
+        def _gait_scales():
+            scales = []
+            for k in range(n_robe):
+                z_want = max(zmin + 0.022 * Hm, z_bots[k] + 0.006 * Hm)
+                dx_k = math.hypot(pos[k][3].x - pos[k][0].x, pos[k][3].y - pos[k][0].y)
+                L_tot = sum(seg_lens[k])
+                L_need = math.hypot(dx_k, max(0.12 * Hm, pos[k][0].z - z_want))
+                scales.append(min(1.22, max(0.98, L_need / max(L_tot, 1e-4))))
+            return scales
 
         def _stand_state(Mp, ft_sep_sub):
             if not use_stand_sim:
-                return 0.0, None
+                return 0.0, (_gait_scales() if is_long_robe else None)
             gb = _ramp(ft_sep_sub - 0.35, 0.14)
             pel_z = (Mp @ pel_head_in_pel).z
             dz_crouch = max(0.0, z_pel_rest - pel_z)
@@ -1544,21 +1738,31 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
             for k in range(n_robe):
                 L_tot = sum(seg_lens[k])
                 s_raw = min(1.02, max(0.75, (pos[k][0].z - z_level) / max(L_tot, 1e-4)))
-                scales.append(s_raw * (1.0 - gb) + 1.0 * gb)
+                if gb > 1e-4:
+                    z_want = max(zmin + 0.022 * Hm, z_bots[k] + 0.006 * Hm)
+                    dx_k = math.hypot(pos[k][3].x - pos[k][0].x, pos[k][3].y - pos[k][0].y)
+                    s_g = min(1.22, max(0.98, math.hypot(dx_k, max(0.12 * Hm, pos[k][0].z - z_want)) / max(L_tot, 1e-4)))
+                else:
+                    s_g = 1.0
+                scales.append(s_raw * (1.0 - gb) + s_g * gb)
             return gb, scales
 
-        def project_constraints(Mp, caps_sub, hdirs, fwd_cur, gb=0.0, scales=None):
+        def project_constraints(Mp, caps_sub, hdirs, fwd_cur, gb=0.0, scales=None, guards_sub=None):
             right_cur = Vector((-fwd_cur.y, fwd_cur.x, 0.0))
             right_cur = right_cur.normalized() if right_cur.length > 1e-6 else Vector((1.0, 0.0, 0.0))
             is_stand_now = use_stand_sim and (gb < 0.5)
-            max_cone_cur = math.radians(34.0 + 24.0 * gb) if use_stand_sim else max_cone
-            w_min = 0.92 if is_stand_now else 0.88
-            z_fl = zmin + (0.024 if is_stand_now else 0.015) * Hm
+            max_cone_cur = math.radians(44.0 + 24.0 * gb) if use_stand_sim else math.radians(68.0 if is_long_robe else 58.0)
+            w_min = 0.94 if is_long_robe else (0.92 if is_stand_now else 0.88)
+            z_fl = zmin + (0.024 if is_stand_now else 0.018) * Hm
+            c_pel_w = Mp @ pel_head_in_pel
+            c_xy = Vector((c_pel_w.x, c_pel_w.y, 0.0))
+            da_full = math.radians(30.0)
+            da_max = math.radians(62.0)
             for _it in range(5):
                 for j in range(1, n_seg + 1):
-                    w_gait = 1.18 if j == 1 else (1.48 if j == 2 else 1.85)
+                    w_gait = 1.24 if j == 1 else (1.62 if j == 2 else 2.15)
                     if use_stand_sim:
-                        w_stand = 1.06 if j == 1 else (1.13 if j == 2 else 1.22)
+                        w_stand = 1.08 if j == 1 else (1.28 if j == 2 else 1.55)
                         w_fac = w_stand * (1.0 - gb) + w_gait * gb
                     else:
                         w_fac = w_gait
@@ -1584,6 +1788,7 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                     ls_k = _lat_s(k)
                     c_idxs = (0, 1, 2, 3) if is_stand_now else _caps_for_k(k)
                     s_k = scales[k] if (scales is not None and k < n_robe) else 1.0
+                    z_want_k = max(z_fl, z_bots[k] + 0.006 * Hm) if k < n_robe else z_fl
                     for j in range(1, ns_k + 1):
                         parent_p = pos[k][j - 1]
                         p = pos[k][j]
@@ -1658,8 +1863,53 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                             fr_ref = 0.60 * pos[0][j] + 0.40 * pos[side_k][j] + fwd_cur * (0.008 * Hm)
                             p = p.lerp(fr_ref, 0.55)
                         col_d = p - p0_c
-                        if col_d.length > 0.022 * Hm:
-                            p = p0_c + col_d.normalized() * (0.022 * Hm)
+                        max_step = (0.050 if is_long_robe else 0.022) * Hm
+                        if col_d.length > max_step:
+                            p = p0_c + col_d.normalized() * max_step
+                        if is_long_robe and k < n_robe and guards_sub:
+                            if not is_stand_now and j == 3 and p.z > z_want_k:
+                                p.z = z_want_k + 0.15 * (p.z - z_want_k)
+                            if j in (1, 2, 3):
+                                if j == 3:
+                                    g_slice = guards_sub
+                                elif j == 2:
+                                    g_slice = (guards_sub[1], guards_sub[2], guards_sub[3], guards_sub[6], guards_sub[7], guards_sub[8])
+                                else:
+                                    g_slice = (guards_sub[2], guards_sub[7])
+                                j_frac = 1.0 if j == 3 else (0.86 if j == 2 else 0.48)
+                                stand_gain = 0.78 if is_stand_now else 1.0
+                                for gp, g_margin in g_slice:
+                                    dx_g = p.x - gp.x
+                                    dy_g = p.y - gp.y
+                                    dz_g = p.z - gp.z
+                                    if abs(dz_g) < (0.12 if j == 3 else 0.16) * Hm:
+                                        dh_g = math.hypot(dx_g, dy_g)
+                                        r_cyl = g_margin * (1.0 if j == 3 else 0.88) * stand_gain
+                                        if dh_g < r_cyl:
+                                            nxy = Vector((dx_g, dy_g, 0.0)).normalized() if dh_g > 1e-5 else out_xy
+                                            if nxy.dot(out_xy) < 0.25:
+                                                nxy = (nxy - out_xy * nxy.dot(out_xy) + out_xy * 0.50).normalized()
+                                            p.x += nxy.x * ((r_cyl - dh_g) * 0.92)
+                                            p.y += nxy.y * ((r_cyl - dh_g) * 0.92)
+                                    gv = Vector((gp.x - c_xy.x, gp.y - c_xy.y, 0.0))
+                                    gr = gv.length
+                                    if gr > 1e-5:
+                                        g_dir = gv / gr
+                                        da = math.acos(max(-1.0, min(1.0, out_xy.dot(g_dir))))
+                                        if da < da_max:
+                                            w_sec = 1.0 if da <= da_full else (1.0 - _ramp(da - da_full, da_max - da_full))
+                                            r_req = (gr + g_margin * stand_gain) / max(math.cos(min(da, da_full)), 0.86)
+                                            r_min_k = r_req * j_frac * w_sec
+                                            r_cur = (Vector((p.x, p.y, 0.0)) - c_xy).dot(out_xy)
+                                            if r_cur < r_min_k:
+                                                p = p + out_xy * ((r_min_k - r_cur) * 0.95)
+                            if scales is not None and j == 3:
+                                dx_tot = math.hypot(p.x - pos[k][0].x, p.y - pos[k][0].y)
+                                L_need = math.hypot(dx_tot, max(0.12 * Hm, pos[k][0].z - z_want_k))
+                                s_cap = 1.08 if is_stand_now else 1.22
+                                s_need = min(s_cap, max(s_k, L_need / max(sum(seg_lens[k]), 1e-4)))
+                                s_k = s_need
+                                scales[k] = s_need
                         if p.z < z_fl:
                             p.z = z_fl
                         d_rest_seg = hdirs[k][j - 1].normalized()
@@ -1670,20 +1920,22 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                             u = Quaternion(q_lim.axis, max_cone_cur) @ d_rest_seg
                         pos[k][j] = parent_p + u * (seg_lens[k][j - 1] * s_k)
                     if k < n_robe and not is_stand_now:
+                        s_k = scales[k] if scales is not None else 1.0
                         mid_l = 0.5 * (pos[k][1] + pos[k][3])
                         sag_in = (mid_l - pos[k][2]).dot(out_xy)
                         if sag_in > 0.004 * Hm:
                             pos[k][2] = pos[k][2] + out_xy * ((sag_in - 0.004 * Hm) * 0.60)
                             u2 = pos[k][2] - pos[k][1]
                             u2 = u2.normalized() if u2.length > 1e-6 else hdirs[k][1].normalized()
-                            pos[k][2] = pos[k][1] + u2 * seg_lens[k][1]
+                            pos[k][2] = pos[k][1] + u2 * (seg_lens[k][1] * s_k)
                             u3 = pos[k][3] - pos[k][2]
                             u3 = u3.normalized() if u3.length > 1e-6 else hdirs[k][2].normalized()
-                            pos[k][3] = pos[k][2] + u3 * seg_lens[k][2]
+                            pos[k][3] = pos[k][2] + u3 * (seg_lens[k][2] * s_k)
 
         def step_to(fi0, fi1):
             Mp0, Mp1 = pel_mats[fi0], pel_mats[fi1]
             c0, c1 = caps_per_fr[fi0], caps_per_fr[fi1]
+            g0, g1 = guards_per_fr[fi0], guards_per_fr[fi1]
             ft0, ft1 = ft_sep_per_fr[fi0], ft_sep_per_fr[fi1]
             fwd_cur = fwd_per_fr[fi1]
             wind_acc = -fwd_cur * wind_mag
@@ -1706,10 +1958,11 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                         hdirs = hd_s
                     w_up = 1.0
                 else:
-                    gb, scales = 0.0, None
+                    gb, scales = 0.0, (_gait_scales() if is_long_robe else None)
                     hdirs, w_up, _ = hang_dirs(Mp)
                 grav_acc = grav_extra * w_up
                 caps_sub = [(a0.lerp(a1, alpha), b0.lerp(b1, alpha)) for (a0, b0), (a1, b1) in zip(c0, c1)]
+                guards_sub = [(p0.lerp(p1, alpha), r0) for (p0, r0), (p1, _) in zip(g0, g1)] if g0 else None
                 vf_grid = [[Vector((0.0, 0.0, 0.0)) for _ in range(len(rest_in_pel[k]))] for k in range(n_tot)]
                 pp_grid = [[pos[k][j].copy() for j in range(len(rest_in_pel[k]))] for k in range(n_tot)]
                 for k in range(n_tot):
@@ -1724,7 +1977,7 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                         p_pr = pos[k][j] + vf * dt
                         pp_grid[k][j] = p_pr
                         pos[k][j] = p_pr.copy()
-                project_constraints(Mp, caps_sub, hdirs, fwd_cur, gb=gb, scales=scales)
+                project_constraints(Mp, caps_sub, hdirs, fwd_cur, gb=gb, scales=scales, guards_sub=guards_sub)
                 for k in range(n_tot):
                     ns_k = len(all_names[k])
                     for j in range(1, ns_k + 1):
@@ -1761,9 +2014,9 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                     gb_b, scales_b = _stand_state(pel_mats[idx_f], ft_sep_per_fr[idx_f])
                     hdirs_b = _stand_dirs(pel_mats[idx_f])
                 else:
-                    gb_b, scales_b = 0.0, None
+                    gb_b, scales_b = 0.0, (_gait_scales() if is_long_robe else None)
                     hdirs_b, _, _ = hang_dirs(pel_mats[idx_f])
-                project_constraints(pel_mats[idx_f], caps_per_fr[idx_f], hdirs_b, fwd_per_fr[idx_f], gb=gb_b, scales=scales_b)
+                project_constraints(pel_mats[idx_f], caps_per_fr[idx_f], hdirs_b, fwd_per_fr[idx_f], gb=gb_b, scales=scales_b, guards_sub=guards_per_fr[idx_f])
                 rec[idx_f] = (f0 + idx_f, [[p.copy() for p in r] for r in pos])
             rec[n_frames] = (f1, [[p.copy() for p in r] for r in rec[0][1]])
         else:
@@ -1778,7 +2031,7 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
         frame_rec = [(fr, grid, pq) for fr, grid in rec]
         _bake_chain_keys(
             arm, rest_local, rel_local, rest_in_pel, pel_rest_w, all_names, pel_mats, frame_rec,
-            gather_seg_lens=(seg_lens if use_stand_sim else None),
+            gather_seg_lens=(seg_lens if is_long_robe else None),
             key_loc=is_long_robe,
         )
 
@@ -1838,8 +2091,41 @@ def main():
     arm.data.pose_position = 'REST'
     bpy.context.view_layer.update()
 
-    if gcfg['legs'] == 'long_robe':
-        _prepare_long_robe_mesh(arm, body, gcfg)
+    robe_boot_verts = _prepare_long_robe_mesh(arm, body, gcfg) if gcfg['legs'] == 'long_robe' else set()
+
+    # Unify vertex weights across coincident UV-seam duplicates (keeping boot vs robe pinch splits distinct)
+    bm_u = body.matrix_world
+    vg_u = body.vertex_groups
+    seam_buckets = {}
+    for v_u in body.data.vertices:
+        pw_u = bm_u @ v_u.co
+        cid = 1 if v_u.index in robe_boot_verts else 0
+        key_u = (cid, int(round(pw_u.x * 10000)), int(round(pw_u.y * 10000)), int(round(pw_u.z * 10000)))
+        seam_buckets.setdefault(key_u, []).append(v_u.index)
+    seam_unified = 0
+    for vis_u in seam_buckets.values():
+        if len(vis_u) < 2:
+            continue
+        w_sum = {}
+        for vi_u in vis_u:
+            for e in body.data.vertices[vi_u].groups:
+                if e.weight > 1e-5:
+                    w_sum[e.group] = w_sum.get(e.group, 0.0) + e.weight
+        if not w_sum:
+            continue
+        top4 = sorted([(w / len(vis_u), g) for g, w in w_sum.items() if w / len(vis_u) > 1e-4], reverse=True)[:4]
+        if not top4:
+            continue
+        sw_u = sum(w for w, _ in top4)
+        for vi_u in vis_u:
+            v_obj = body.data.vertices[vi_u]
+            cur_gs = [e.group for e in v_obj.groups]
+            for gg in cur_gs:
+                vg_u[gg].remove([vi_u])
+            for w_v, gg in top4:
+                vg_u[gg].add([vi_u], w_v / sw_u, 'REPLACE')
+        seam_unified += len(vis_u)
+    print('seam weights unified:', seam_unified, 'vertices')
 
     arm.data.pose_position = 'POSE'
     bpy.context.view_layer.update()
@@ -1861,6 +2147,7 @@ def main():
         export_force_sampling=True,
         export_frame_step=1,
         export_optimize_animation_size=True,
+        export_tangents=True,
         export_image_format='WEBP',
         export_image_quality=90,
         export_yup=True,

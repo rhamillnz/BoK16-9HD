@@ -686,6 +686,17 @@ for clip in clips:
     act = bpy.data.actions.new(clip.name + '_fit'); act.use_fake_user = True; arm.animation_data.action = act
     prev = {}
     full_clip = clip.name.lower().startswith(NOSTAND)
+    cname_low = clip.name.lower()
+    cname = next((b for b in ('idle_relaxed', 'idle', 'walk', 'run', 'sprint', 'attack', 'block', 'cast', 'hit', 'death') if cname_low.startswith(b)), cname_low.split('_')[0])
+    robe_gait = (GCFG['legs'] == 'long_robe') and (cname in ('walk', 'run', 'sprint', 'attack'))
+    robe_stand_narrow = (GCFG['legs'] == 'long_robe') and (cname in ('idle', 'idle_relaxed', 'block', 'cast', 'hit'))
+    if robe_gait:
+        k_stride = {'walk': 0.62, 'run': 0.42, 'sprint': 0.42, 'attack': 0.55}[cname]
+        k_lift   = {'walk': 0.30, 'run': 0.16, 'sprint': 0.16, 'attack': 0.30}[cname]
+        k_bob    = {'walk': 0.80, 'run': 0.45, 'sprint': 0.45, 'attack': 0.85}[cname]
+        dz_st    = (0.018 if cname in ('walk', 'attack') else 0.034) * Hm
+    elif robe_stand_narrow:
+        k_stride = 0.55 if cname == 'block' else 0.48
     def build_pose(fr, fix):
         sc.frame_set(fr)
         full = full_clip
@@ -748,6 +759,27 @@ for clip in clips:
                 d = Rw0[n].col[1]
                 pitch = math.atan2(d.dot(f), d.dot(U))
                 if pitch > 0: Rw0[n] = Matrix.Rotation(pitch * (1 - POSTURE), 3, ax) @ Rw0[n]
+        if robe_gait:
+            fw_p = Dn['pelvis'] @ FWD0
+            fw_p = fw_p - U * fw_p.dot(U)
+            fw_p = fw_p.normalized() if fw_p.length > 1e-6 else FWD0
+            q_yaw = FWD0.rotation_difference(fw_p)
+            for s_ft in ('l', 'r'):
+                fn_s = 'foot_' + s_ft
+                bn_s = 'ball_' + s_ft
+                As0 = SM @ src.pose.bones[fn_s].head
+                dz_r = KLEG * (As0 - restHS[fn_s]).dot(U)
+                t_sw = min(1.0, max(0.0, (dz_r - dz_st) / (0.055 * Hm)))
+                w_sw = t_sw * t_sw * (3.0 - 2.0 * t_sw)
+                if w_sw > 1e-4:
+                    for bn_f in (fn_s, bn_s):
+                        if bn_f not in Rw0:
+                            continue
+                        qc = Rw0[bn_f].to_quaternion()
+                        qr = (q_yaw.to_matrix() @ restT[bn_f]).to_quaternion()
+                        if qc.dot(qr) < 0.0:
+                            qr.negate()
+                        Rw0[bn_f] = qc.slerp(qr, 0.68 * w_sw).to_matrix()
         Pw = {}; basis = {}
         def solve(Rw, fx=None):
             for n in order:
@@ -758,6 +790,14 @@ for clip in clips:
                 loc = Vector()
                 if n in ('root', 'pelvis'):
                     off = KLEG * (SM @ sp.head - restHS[n])
+                    if robe_gait or robe_stand_narrow:
+                        off = off + FWD0 * (off.dot(FWD0) * (k_stride - 1.0))
+                        if robe_gait:
+                            off = off + SIDE0 * (off.dot(SIDE0) * (0.85 - 1.0))
+                            if n == 'pelvis':
+                                up_p = off.dot(U)
+                                if up_p > 0.0:
+                                    off = off - U * up_p * (1.0 - k_bob)
                     if n == 'pelvis' and k_up < 1:
                         dn = off.dot(U)
                         if dn < 0: off = off - U * dn * (1 - k_up)
@@ -770,8 +810,13 @@ for clip in clips:
         Rt = Pw['root'].translation.copy(); Rs = SM @ src.pose.bones['root'].head
         if not full:
             cs = sum((SM @ src.pose.bones[n].head for n in COM), Vector()) / len(COM)
+            cs_rel = KLEG * (cs - Rs)
+            if robe_gait:
+                cs_rel = cs_rel + FWD0 * (cs_rel.dot(FWD0) * (k_stride - 1.0)) + SIDE0 * (cs_rel.dot(SIDE0) * (0.85 - 1.0))
+            elif robe_stand_narrow:
+                cs_rel = cs_rel + FWD0 * (cs_rel.dot(FWD0) * (k_stride - 1.0))
             ct = sum((Pw[n].translation for n in COM), Vector()) / len(COM)
-            dlt = (Rt + KLEG * (cs - Rs)) - ct; dlt = dlt - U * dlt.dot(U)
+            dlt = (Rt + cs_rel) - ct; dlt = dlt - U * dlt.dot(U)
             fix = fix + dlt; solve(Rw0, fix)
         Rw = dict(Rw0); targets = {}; need_drop = 0.0
         for t, c, f in LEGS:
@@ -781,6 +826,38 @@ for clip in clips:
             hz = restH[f].dot(U) + KLEG * (As - restHS[f]).dot(U)
             sd = Pw['root'].to_3x3() @ TB['root'].matrix_local.to_3x3().inverted() @ SIDE0
             T = T + sd * ((As - Rs).dot(sd) * (HIPW - KLEG))
+            if robe_stand_narrow:
+                fw_r = Pw['root'].to_3x3() @ TB['root'].matrix_local.to_3x3().inverted() @ FWD0
+                fw_r = (fw_r - U * fw_r.dot(U)).normalized()
+                d_rel = KLEG * ((As - Rs) - (restHS[f] - restHS['root']))
+                dfw = d_rel.dot(fw_r)
+                T = T + fw_r * (dfw * (k_stride - 1.0))
+            if robe_gait:
+                fw_r = Pw['root'].to_3x3() @ TB['root'].matrix_local.to_3x3().inverted() @ FWD0
+                fw_r = (fw_r - U * fw_r.dot(U)).normalized()
+                d_rel = KLEG * ((As - Rs) - (restHS[f] - restHS['root']))
+                dfw = d_rel.dot(fw_r)
+                dz_raw = KLEG * (As - restHS[f]).dot(U)
+                t_sw = min(1.0, max(0.0, (dz_raw - dz_st) / (0.055 * Hm)))
+                w_sw = t_sw * t_sw * (3.0 - 2.0 * t_sw)
+                dfw_new = dfw * k_stride
+                if w_sw > 0.0 and dfw_new < -0.105 * Hm:
+                    ex_b = -0.105 * Hm - dfw_new
+                    dfw_cap = -0.105 * Hm - (0.050 * Hm) * math.tanh(ex_b / (0.050 * Hm))
+                    dfw_new = dfw_new * (1.0 - w_sw) + dfw_cap * w_sw
+                T = T + fw_r * (dfw_new - dfw)
+                dz_use = (dz_st + (dz_raw - dz_st) * k_lift) if dz_raw > dz_st else dz_raw
+                hz = restH[f].dot(U) + dz_use
+                if w_sw > 0.0:
+                    bn_ball = 'ball_' + f.split('_')[1]
+                    v_f2b = Rw0[f] @ (restT[f].inverted() @ (TB[bn_ball].head_local - TB[f].head_local))
+                    v_b2t = Rw0[bn_ball] @ (restT[bn_ball].inverted() @ (TB[bn_ball].tail_local - TB[bn_ball].head_local))
+                    min_hz = max(
+                        restH[bn_ball].dot(U) + 0.006 * Hm * w_sw - v_f2b.dot(U),
+                        TB[bn_ball].tail_local.dot(U) + 0.006 * Hm * w_sw - (v_f2b + v_b2t).dot(U),
+                    )
+                    if hz < min_hz:
+                        hz = min_hz
             T = T + U * (hz - T.dot(U)); targets[f] = T
             L1 = (K - H).length; L2 = (A - K).length; v = T - H
             max_d = (L1 + L2) * 0.992
@@ -838,5 +915,5 @@ for o in (arm, body): o.select_set(True)
 bpy.context.view_layer.objects.active = arm
 print(bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', use_selection=True, export_skins=True, export_animations=True,
     export_animation_mode='ACTIONS', export_force_sampling=True, export_frame_step=1, export_optimize_animation_size=True,
-    export_image_format='WEBP', export_image_quality=90, export_yup=True, export_draco_mesh_compression_enable=True))
+    export_tangents=True, export_image_format='WEBP', export_image_quality=90, export_yup=True, export_draco_mesh_compression_enable=True))
 bpy.ops.wm.save_as_mainfile(filepath=os.path.splitext(OUT)[0] + '.blend')
