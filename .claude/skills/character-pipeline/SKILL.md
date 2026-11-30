@@ -111,6 +111,12 @@ Never send her through fit_party/add_cloth, and never overwrite a KEEP file.
   not download, do not touch anything outside `C:/BoK16-9HD`.
 - Deploy to `public/models/compare/<name>_cloth.glb` only after the before/after
   sheet is clean.
+- Fix an approved character with a small post-pass script on its deployed GLB
+  (re-key only the bones/clip involved, or change only the weights/faces at
+  fault), not a rebuild. Back up the deployed file first (`<name>_cloth_prev_*.glb`).
+  Examples: `fg_knee_pass.py`, `pug_jaw_pass.py`, `robe_death_boots_pass.py`,
+  `gorath_coat_pass.py`. Post-passes are not replayed by a rebuild, so a
+  rebuilt character needs them run again.
 
 ## 8. Review: `tools/bake/review_sheet.py`
 
