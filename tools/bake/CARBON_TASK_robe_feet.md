@@ -70,3 +70,23 @@ The user's words: "Most things are looking better now but their feet/boots detac
 Priorities: (1) boots stay attached and covered by the hem in run/sprint/walk for pug, patrus, farmwife; (2) no
 stretched triangles between foot and robe; (3) Pug's robe back stays one piece, no gaps showing the lining; (4)
 farmgirl spikes. Check the run clip especially at the maximum back-kick frame, from behind, side and the game camera.
+
+## Update 2 (2026-11-30 11:25): user review of your robe-feet round (committed as 110f11f)
+
+User: "Pug's robe is looking pretty weird in idle again now. Patrus is fine now. Farmwife is fine. Farmgirl has broken
+legs still, at the front." Screenshots:
+
+- `C:/Users/user/Pictures/Screenshots/Screenshot 2026-11-30 112124.png` - **Pug idle, three-quarter front:** the
+  robe no longer hangs straight like it did after the robe-idle round (b53e731): it is skewed and flared out to one
+  side with deep wavy vertical folds, as if blown sideways, and the hem is ragged with torn bits. One foot under the
+  hem looks pink/skin coloured (check the boot UV remap / boot-top cap you added: wrong texture on Pug's boot?).
+  Fix Pug's idle (and the other standing clips: block, cast, hit) back to hanging straight and level, without losing
+  your walk/run fix (boots under the hem, robe in one piece). Patrus and the farmwife are approved: do not change them.
+- `.../Screenshot 2026-11-30 112243.png` - **Farmgirl running, side:** the front (leading) leg still looks broken
+  where the stocking meets the skirt: the lower leg looks separate from the knee/thigh above, with jagged bits at the
+  join. Make the leg read as one continuous leg from skirt to boot in every clip, especially run and sprint, while
+  keeping the rest of her as in her KEEP file.
+
+Same rules and verify steps as above. Render Pug idle/block/cast from the same three-quarter front view as the
+screenshot plus side and game camera, before (current public file) and after; Farmgirl run/sprint/walk side and
+three-quarter, before and after. Copy only Pug and Farmgirl to public/ when fixed.

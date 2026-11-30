@@ -696,7 +696,9 @@ for clip in clips:
         k_bob    = {'walk': 0.80, 'run': 0.45, 'sprint': 0.45, 'attack': 0.85}[cname]
         dz_st    = (0.018 if cname in ('walk', 'attack') else 0.034) * Hm
     elif robe_stand_narrow:
-        k_stride = 0.55 if cname == 'block' else 0.48
+        k_stride = 0.56 if cname == 'block' else 0.50
+        k_side_stand = 0.62 if cname == 'block' else 0.56
+        k_crouch = 0.42 if cname == 'block' else (0.35 if cname == 'hit' else 0.22)
     def build_pose(fr, fix):
         sc.frame_set(fr)
         full = full_clip
@@ -792,6 +794,11 @@ for clip in clips:
                     off = KLEG * (SM @ sp.head - restHS[n])
                     if robe_gait or robe_stand_narrow:
                         off = off + FWD0 * (off.dot(FWD0) * (k_stride - 1.0))
+                        if robe_stand_narrow:
+                            off = off + SIDE0 * (off.dot(SIDE0) * (k_side_stand - 1.0))
+                            dn_st = off.dot(U)
+                            if dn_st < 0.0:
+                                off = off - U * dn_st * (1.0 - k_crouch)
                         if robe_gait:
                             off = off + SIDE0 * (off.dot(SIDE0) * (0.85 - 1.0))
                             if n == 'pelvis':
@@ -814,7 +821,7 @@ for clip in clips:
             if robe_gait:
                 cs_rel = cs_rel + FWD0 * (cs_rel.dot(FWD0) * (k_stride - 1.0)) + SIDE0 * (cs_rel.dot(SIDE0) * (0.85 - 1.0))
             elif robe_stand_narrow:
-                cs_rel = cs_rel + FWD0 * (cs_rel.dot(FWD0) * (k_stride - 1.0))
+                cs_rel = cs_rel + FWD0 * (cs_rel.dot(FWD0) * (k_stride - 1.0)) + SIDE0 * (cs_rel.dot(SIDE0) * (k_side_stand - 1.0))
             ct = sum((Pw[n].translation for n in COM), Vector()) / len(COM)
             dlt = (Rt + cs_rel) - ct; dlt = dlt - U * dlt.dot(U)
             fix = fix + dlt; solve(Rw0, fix)
@@ -829,9 +836,11 @@ for clip in clips:
             if robe_stand_narrow:
                 fw_r = Pw['root'].to_3x3() @ TB['root'].matrix_local.to_3x3().inverted() @ FWD0
                 fw_r = (fw_r - U * fw_r.dot(U)).normalized()
+                sd_r = (sd - U * sd.dot(U)).normalized()
                 d_rel = KLEG * ((As - Rs) - (restHS[f] - restHS['root']))
                 dfw = d_rel.dot(fw_r)
-                T = T + fw_r * (dfw * (k_stride - 1.0))
+                dsd = d_rel.dot(sd_r)
+                T = T + fw_r * (dfw * (k_stride - 1.0)) + sd_r * (dsd * (k_side_stand - 1.0))
             if robe_gait:
                 fw_r = Pw['root'].to_3x3() @ TB['root'].matrix_local.to_3x3().inverted() @ FWD0
                 fw_r = (fw_r - U * fw_r.dot(U)).normalized()

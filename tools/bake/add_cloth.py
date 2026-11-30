@@ -878,6 +878,23 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
         else:
             main_count += 1
 
+    # Prune dangling single-edge "ear" triangles along the hem (<= 1 kept neighbor below 0.14H)
+    boot_face_set = {fi for _, comp in boot_comps for fi in comp}
+    while True:
+        ear_fis = []
+        for fi in range(len(me.polygons)):
+            if fi in visited or fi in boot_face_set:
+                continue
+            zf_p = ((bm_w @ me.polygons[fi].center).z - zmin) / Hm
+            if zf_p > 0.14:
+                continue
+            kept_nbrs = sum(1 for nfi in face_adj[fi] if nfi not in visited and nfi not in boot_face_set)
+            if kept_nbrs <= 1:
+                ear_fis.append(fi)
+        if not ear_fis:
+            break
+        visited.update(ear_fis)
+
     orig_loop_cn = {
         (poly.index, poly.vertices[li]): tuple(me.corner_normals[p_li].vector)
         for poly in me.polygons
@@ -1033,7 +1050,7 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
                 fc = bm_w @ f.calc_center_median()
                 zf = (fc.z - zmin) / Hm
                 nz = (nm_w @ f.normal).normalized().z
-                if not (0.020 <= zf <= 0.056 and -0.20 <= nz <= 0.60 and len(f.loops) >= 3):
+                if not (0.012 <= zf <= 0.068 and -0.25 <= nz <= 0.70 and len(f.loops) >= 3):
                     continue
                 u3 = [lp[uv_layer].uv.copy() for lp in f.loops[:3]]
                 span = max((u3[1] - u3[0]).length, (u3[2] - u3[0]).length)
@@ -1043,7 +1060,12 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
                 rgb = _sample_uv(uv_c)
                 luma = float(np.mean(rgb))
                 mid_recs.append((luma, rgb, u3, span))
-            clean_recs = [r for r in mid_recs if 0.065 < r[0] < 0.45]
+            clean_recs = [
+                r for r in mid_recs
+                if 0.055 < r[0] < 0.19 and float(r[1][0]) < 0.22 and float(r[1][0] - r[1][2]) < 0.065
+            ]
+            if not clean_recs:
+                clean_recs = [r for r in mid_recs if 0.050 < r[0] < 0.24]
             use_recs = clean_recs if clean_recs else mid_recs
             if use_recs:
                 med_rgb = np.median([r[1] for r in use_recs], axis=0)
@@ -1059,14 +1081,14 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
             w2 = 1.0 - w0 - w1
             return uvs_tri[0] * w0 + uvs_tri[1] * w1 + uvs_tri[2] * w2
 
-        if uv_layer is not None and uvs_tri is not None and med_luma > 0.11:
+        if uv_layer is not None and uvs_tri is not None and med_luma > 0.05:
             for f in s_faces:
                 for lp in f.loops:
                     vw_p = bm_w @ lp.vert.co
-                    if vw_p.z <= zmin + 0.052 * Hm:
-                        continue
-                    luma_lp = float(np.mean(_sample_uv(lp[uv_layer].uv)))
-                    if luma_lp < 0.62 * med_luma or luma_lp < 0.085:
+                    rgb_lp = _sample_uv(lp[uv_layer].uv)
+                    luma_lp = float(np.mean(rgb_lp))
+                    is_dark_collar = vw_p.z > zmin + 0.050 * Hm and (luma_lp < 0.62 * med_luma or luma_lp < 0.082)
+                    if is_dark_collar:
                         qv, _ = _seg_closest(vw_p, a_bot, a_top)
                         ang_v = math.atan2(vw_p.x - qv.x, -(vw_p.y - qv.y))
                         lp[uv_layer].uv = _patch_uv(ang_v)
@@ -1176,8 +1198,8 @@ def _prepare_long_robe_mesh(arm, body, GCFG):
                 uva_c = _patch_uv(ang_by_k[ka])
                 uvb_c = _patch_uv(ang_by_k[kb])
                 uv_cap = _patch_uv(0.5 * (ang_by_k[ka] + ang_by_k[kb]))
-                uva0_u = uva_c if med_luma > 0.11 else uva
-                uvb0_u = uvb_c if med_luma > 0.11 else uvb
+                uva0_u = uva_c if med_luma > 0.05 else uva
+                uvb0_u = uvb_c if med_luma > 0.05 else uvb
             else:
                 uva_c, uvb_c, uv_cap = uva, uvb, 0.5 * (uva + uvb)
                 uva0_u, uvb0_u = uva, uvb
@@ -1733,7 +1755,7 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
             gb = _ramp(ft_sep_sub - 0.35, 0.14)
             pel_z = (Mp @ pel_head_in_pel).z
             dz_crouch = max(0.0, z_pel_rest - pel_z)
-            z_level = max(zmin + 0.030 * Hm, z_hem_mean - 0.45 * dz_crouch)
+            z_level = max(zmin + 0.028 * Hm, z_hem_mean - 0.80 * dz_crouch)
             scales = []
             for k in range(n_robe):
                 L_tot = sum(seg_lens[k])
@@ -1751,8 +1773,8 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
             right_cur = Vector((-fwd_cur.y, fwd_cur.x, 0.0))
             right_cur = right_cur.normalized() if right_cur.length > 1e-6 else Vector((1.0, 0.0, 0.0))
             is_stand_now = use_stand_sim and (gb < 0.5)
-            max_cone_cur = math.radians(44.0 + 24.0 * gb) if use_stand_sim else math.radians(68.0 if is_long_robe else 58.0)
-            w_min = 0.94 if is_long_robe else (0.92 if is_stand_now else 0.88)
+            max_cone_cur = math.radians(28.0 + 30.0 * gb) if use_stand_sim else math.radians(68.0 if is_long_robe else 58.0)
+            w_min = 0.92 if is_stand_now else (0.94 if is_long_robe else 0.88)
             z_fl = zmin + (0.024 if is_stand_now else 0.018) * Hm
             c_pel_w = Mp @ pel_head_in_pel
             c_xy = Vector((c_pel_w.x, c_pel_w.y, 0.0))
@@ -1762,7 +1784,7 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                 for j in range(1, n_seg + 1):
                     w_gait = 1.24 if j == 1 else (1.62 if j == 2 else 2.15)
                     if use_stand_sim:
-                        w_stand = 1.08 if j == 1 else (1.28 if j == 2 else 1.55)
+                        w_stand = 1.05 if j == 1 else (1.12 if j == 2 else 1.20)
                         w_fac = w_stand * (1.0 - gb) + w_gait * gb
                     else:
                         w_fac = w_gait
@@ -1799,12 +1821,12 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                                 if ci_c < 2:
                                     if j > 2:
                                         continue
-                                    rc_n = 0.052 * Hm if j == 1 else 0.046 * Hm
-                                    rc_m = 0.048 * Hm
+                                    rc_n = 0.046 * Hm if j == 1 else 0.042 * Hm
+                                    rc_m = 0.044 * Hm
                                 else:
                                     rc_n = None
                                 q, t_seg = _seg_closest(p, ca, cb)
-                                r_eff = rc_n if ci_c < 2 else (0.046 * (1.0 - t_seg) + 0.052 * t_seg) * Hm
+                                r_eff = rc_n if ci_c < 2 else (0.042 * (1.0 - t_seg) + 0.046 * t_seg) * Hm
                                 diff = p - q
                                 dist = diff.length
                                 if dist < r_eff:
@@ -1814,7 +1836,7 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                                     p = p + nrm * ((r_eff - dist) * 0.65)
                                 pm = 0.5 * (parent_p + p)
                                 qm, tm = _seg_closest(pm, ca, cb)
-                                r_meff = rc_m if ci_c < 2 else (0.046 * (1.0 - tm) + 0.050 * tm) * Hm
+                                r_meff = rc_m if ci_c < 2 else (0.042 * (1.0 - tm) + 0.045 * tm) * Hm
                                 diffm = pm - qm
                                 distm = diffm.length
                                 if distm < r_meff:
@@ -1863,10 +1885,10 @@ def _rig_robe_or_dress(arm, body, Vw, zmin, Hm, GCFG, ctx):
                             fr_ref = 0.60 * pos[0][j] + 0.40 * pos[side_k][j] + fwd_cur * (0.008 * Hm)
                             p = p.lerp(fr_ref, 0.55)
                         col_d = p - p0_c
-                        max_step = (0.050 if is_long_robe else 0.022) * Hm
+                        max_step = (0.020 if is_stand_now else (0.050 if is_long_robe else 0.022)) * Hm
                         if col_d.length > max_step:
                             p = p0_c + col_d.normalized() * max_step
-                        if is_long_robe and k < n_robe and guards_sub:
+                        if is_long_robe and not is_stand_now and k < n_robe and guards_sub:
                             if not is_stand_now and j == 3 and p.z > z_want_k:
                                 p.z = z_want_k + 0.15 * (p.z - z_want_k)
                             if j in (1, 2, 3):

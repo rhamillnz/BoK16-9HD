@@ -34,21 +34,21 @@ GAIT_VIEWS = [
 ]
 
 IDLE_VIEWS = [
-    ('side',          (-2.95, -0.35, 0.50), 0.48, 1.05, True),
+    ('front34_user',  ( 0.38, -2.85, 1.30), 0.46, 1.05, True),
     ('three_quarter', (-2.05, -2.05, 0.90), 0.48, 1.05, True),
+    ('side',          (-2.95, -0.35, 0.50), 0.48, 1.05, True),
     ('game_top',      (-1.05,  1.50, 2.65), 0.45, 1.05, True),
 ]
 
 FARMGIRL_VIEWS = [
     ('side',          (-2.95, -0.30, 0.40), 0.36, 0.95, True),
+    ('side_l',        ( 2.95, -0.20, 0.40), 0.36, 0.95, True),
     ('front34',       (-2.05, -2.05, 0.70), 0.38, 1.00, True),
     ('game_top',      (-1.05,  1.50, 2.65), 0.38, 1.00, True),
 ]
 
 
 def _glb_path(ch, which):
-    if ch == 'farmgirl' and which == 'before':
-        return 'C:/BoK16-9HD/art/characters/_bake/farmgirl_tripo/farmgirl_cloth_KEEP.glb'
     if which == 'before':
         return f'C:/BoK16-9HD/public/models/compare/{ch}_cloth.glb'
     return f'C:/BoK16-9HD/art/characters/_bake/{ch}_tripo/{ch}_cloth.glb'
@@ -122,7 +122,7 @@ def _iter_specs(ch, bpy_actions):
             f0 = int(round(act.frame_range[0]))
             f1 = int(round(act.frame_range[1]))
             if cname == 'run':
-                frs = [0, 6, 11, 17]
+                frs = [0, 6, 8, 11, 17, 19]
             elif cname == 'sprint':
                 frs = [0, 5, 9, 14]
             elif cname == 'walk':
@@ -138,14 +138,15 @@ def _iter_specs(ch, bpy_actions):
                     specs.append((act.name, fr, vn, off, zf, of, use_fl))
         return specs
 
-    act_idle = next((a for a in bpy_actions if a.name == 'idle'), None)
-    if act_idle is not None:
-        f0 = int(round(act_idle.frame_range[0]))
-        f1 = int(round(act_idle.frame_range[1]))
-        fmid = (f0 + f1) // 2
-        for fr in (f0, fmid):
-            for vn, off, zf, of, use_fl in IDLE_VIEWS:
-                specs.append(('idle', fr, vn, off, zf, of, use_fl))
+    for stand_cname in ('idle', 'block', 'cast', 'hit'):
+        act_st = next((a for a in bpy_actions if a.name == stand_cname), None)
+        if act_st is not None:
+            f0 = int(round(act_st.frame_range[0]))
+            f1 = int(round(act_st.frame_range[1]))
+            fmid = (f0 + f1) // 2
+            for fr in (f0, fmid):
+                for vn, off, zf, of, use_fl in IDLE_VIEWS:
+                    specs.append((stand_cname, fr, vn, off, zf, of, use_fl))
     for cname, frames in GAIT_SPECS:
         act = next((a for a in bpy_actions if a.name == cname), None)
         if act is None:
@@ -153,6 +154,8 @@ def _iter_specs(ch, bpy_actions):
         f0 = int(round(act.frame_range[0]))
         f1 = int(round(act.frame_range[1]))
         for fr in frames:
+            if fr < f0 or fr > f1:
+                fr = f0 + fr
             if fr < f0 or fr > f1:
                 continue
             for vn, off, zf, of, use_fl in GAIT_VIEWS:
