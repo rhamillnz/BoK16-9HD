@@ -1,4 +1,4 @@
-# stage 1: Tripo/Hunyuan GLB → metres by one known size (AXIS: x length, y depth, z height in Blender, m longest of x/y for props), bottom at 0, centred in x/y,
+# stage 1: Tripo/Hunyuan GLB → metres by one known size (AXIS: x length, y depth, z height in Blender, m longest side for props), bottom at 0, centred in x/y,
 # front −y (= +z in the game's glTF); 'hp' — the source, 'lp' — welded and decimated to ~TRIS. blender -b -P h_prep.py -- src.glb out.blend TRIS AXIS SIZE
 import bpy, sys, bmesh, numpy as np
 a = sys.argv[sys.argv.index('--')+1:]; SRC, OUT, TRIS, AXIS, SIZE = a[0], a[1], int(a[2]), a[3], float(a[4])
@@ -19,7 +19,7 @@ if ROTZ:
     from mathutils import Matrix
     o.data.transform(Matrix.Rotation(math.radians(ROTZ), 4, 'Z')); o.data.update()
 n = len(o.data.vertices); V = np.empty(n * 3, np.float32); o.data.vertices.foreach_get('co', V); V = V.reshape(-1, 3)
-lo, hi = V.min(0), V.max(0); k = 'xyz'.index(AXIS) if AXIS in 'xyz' else int(np.argmax((hi - lo)[:2])); s = SIZE / (hi[k] - lo[k])
+lo, hi = V.min(0), V.max(0); k = 'xyz'.index(AXIS) if AXIS in 'xyz' else int(np.argmax(hi - lo)); s = SIZE / (hi[k] - lo[k])
 V = (V - [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]]) * s
 o.data.vertices.foreach_set('co', V.reshape(-1)); o.data.update()
 print('scale', round(s, 4), 'dims', tuple(round(float(x), 3) for x in V.max(0) - V.min(0)))
