@@ -38,6 +38,7 @@ import { buildCollisionPolygons, type CollisionPolygon } from '../world/collisio
 import type { ZoneData } from '../world/zone';
 import { buildOverrideMeshes, placementMatrix, type ZoneOverridePlan } from './overrideResolve';
 import { SOLID_PROPS, footprintPolygon } from '../world/propColliders';
+import { GRAVE_MOUND_MODEL, TROUGH_MODEL, placeZoneExtraProps } from './extraProps';
 
 /**
  * Builds a three.js scene graph for an outdoor zone from the original data.
@@ -479,6 +480,16 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     }
   }
 
+  const extraPlaced =
+    overrides && (overrides.models.has(GRAVE_MOUND_MODEL) || overrides.models.has(TROUGH_MODEL))
+      ? placeZoneExtraProps(zone, overrides, collectTerrainTriangles(zone))
+      : [];
+  for (const p of extraPlaced) {
+    let list = overridePlacements.get(p.name);
+    if (!list) overridePlacements.set(p.name, (list = []));
+    list.push(p.matrix);
+  }
+
   for (const [name, placements] of overridePlacements) {
     // Trees and other plants: per-instance size and tint (plus the zone's foliage colour), so forests are not clones.
     const styled = isPlantModel(name) ? styleInstances(zone.zone, placements) : undefined;
@@ -534,6 +545,22 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     if (local.isEmpty()) continue;
     box.copy(local).applyMatrix4(placementMatrix(item));
     // Render space (x east, z south) back to BaK units (x east, y north).
+    collision.push(
+      footprintPolygon(
+        box.min.x * WORLD_SCALE,
+        -box.max.z * WORLD_SCALE,
+        box.max.x * WORLD_SCALE,
+        -box.min.z * WORLD_SCALE,
+      ),
+    );
+  }
+  for (const p of extraPlaced) {
+    const model = SOLID_PROPS.test(p.name) ? overrides?.models.get(p.name) : undefined;
+    if (!model) continue;
+    let local = footprints.get(p.name);
+    if (!local) footprints.set(p.name, (local = new THREE.Box3().setFromObject(model)));
+    if (local.isEmpty()) continue;
+    box.copy(local).applyMatrix4(p.matrix);
     collision.push(
       footprintPolygon(
         box.min.x * WORLD_SCALE,

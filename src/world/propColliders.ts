@@ -5,7 +5,7 @@ import type { CollisionPolygon } from './collision';
  * their HD models standing in the world (a brown dirt mound, standing stones) that reads as a bug: they get a
  * solid footprint instead.
  */
-export const SOLID_PROPS = /^(dirtpile|tstone\d)$/;
+export const SOLID_PROPS = /^(dirtpile|tstone\d|trough|grave_mound)$/;
 
 /** Share of the model's footprint that blocks, so the party can still brush past its edges. */
 export const FOOTPRINT_SHRINK = 0.8;
