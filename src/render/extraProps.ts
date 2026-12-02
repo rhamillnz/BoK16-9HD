@@ -19,8 +19,8 @@ export const TROUGH_BUILDING_RE = /^(inn|blcksmth|barn|stable\d?)$/;
 export const GRAVE_MOUND_SHARE = 0.7;
 export const MAX_TROUGHS_PER_ZONE = 6;
 
-/** Rotates `trough.glb`'s diagonal major XZ axis (+46.42 deg) onto local +X. */
-export const TROUGH_AXIS_OFFSET = 0.8102;
+/** Extra yaw for `trough.glb`: none, the model is built with its long side along local +X. */
+export const TROUGH_AXIS_OFFSET = 0;
 
 const DEFAULT_WORLD_SCALE = 100;
 const MOUND_CLEARANCE_RADIUS = 1.35;

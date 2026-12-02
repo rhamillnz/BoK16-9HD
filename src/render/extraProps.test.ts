@@ -207,10 +207,11 @@ describe('placeExtraProps — troughs & underground skip', () => {
     });
     expect(nearInn).toHaveLength(1);
     const [px, , pz] = matPos(nearInn[0]!.matrix);
-    // Placed snug outside local wall bounds, compensating for TROUGH_AXIS_OFFSET
+    // Placed snug outside local wall bounds, along or across the wall
     const distFromCenter = Math.hypot(px - 600, pz - -600);
     expect(distFromCenter).toBeGreaterThan(6);
-    expect(Math.abs(matYaw(nearInn[0]!.matrix))).toBeGreaterThan(0.5); // includes TROUGH_AXIS_OFFSET (~0.8102) or PI/2+offset
+    const yaw = matYaw(nearInn[0]!.matrix) - TROUGH_AXIS_OFFSET;
+    expect(Math.abs(Math.sin(2 * yaw))).toBeLessThan(1e-6); // parallel or square to the wall
 
     // If a well is within 18 render units of the inn (outside innOwnClip), skip the inn trough
     const nearbyWell = makeItem(1, 61_350, 60_000, 0);
