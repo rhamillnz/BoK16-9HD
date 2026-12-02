@@ -82,3 +82,20 @@ export function applyInstanceColors(meshes: readonly THREE.InstancedMesh[], colo
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 }
+
+/** HD conifers (Pixal3D) that stand in for a few of the zone's own trees, so forests get some variety. */
+export const EXTRA_TREES = ['pine_tall', 'spruce_dead'] as const;
+/** Share of tree items drawn as each extra tree: kept low, the models are heavier than the kit trees. */
+export const EXTRA_TREE_SHARE = { pine_tall: 0.03, spruce_dead: 0.015 } as const;
+
+/**
+ * The override name to draw a tree item with: usually its own, but a stable few (picked by a hash of the item's
+ * position) become one of the extra trees when the zone loaded it. Only plain trees (`tree3`, `tree4a`) swap.
+ */
+export function treeOverrideName(name: string, x: number, y: number, has: (n: string) => boolean): string {
+  if (!/^tree\d+a?$/.test(name)) return name;
+  const h = hash2(Math.round(x), Math.round(y), 7711);
+  if (h < EXTRA_TREE_SHARE.pine_tall) return has('pine_tall') ? 'pine_tall' : name;
+  if (h < EXTRA_TREE_SHARE.pine_tall + EXTRA_TREE_SHARE.spruce_dead) return has('spruce_dead') ? 'spruce_dead' : name;
+  return name;
+}

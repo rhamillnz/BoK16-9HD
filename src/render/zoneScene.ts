@@ -21,7 +21,7 @@ import { createHillMaterial } from './hillMaterial';
 import { hillTriangles, isHillModel } from './hillMesh';
 import { closeOpenSides } from './hillCliffs';
 import { detailHill, type DetailedHill } from './hillDetail';
-import { HILL_FOLIAGE, applyInstanceColors, isPlantModel, styleInstances } from './treeStyle';
+import { HILL_FOLIAGE, applyInstanceColors, isPlantModel, styleInstances, treeOverrideName } from './treeStyle';
 import { applyScatterRockMaterial } from './scatterRockMaterial';
 import {
   DEFAULT_SCATTER,
@@ -302,7 +302,10 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     const model = table.models[item.type];
     if (!model) continue;
 
-    const overrideName = model.name.toLowerCase();
+    const ownName = model.name.toLowerCase();
+    const overrideName = overrides
+      ? treeOverrideName(ownName, item.x, item.y, (n) => overrides.models.has(n))
+      : ownName;
     if (overrides?.models.has(overrideName)) {
       let list = overridePlacements.get(overrideName);
       if (!list) overridePlacements.set(overrideName, (list = []));

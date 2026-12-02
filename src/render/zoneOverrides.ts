@@ -6,6 +6,7 @@ import { usedSlotImages } from './zoneScene';
 import { isHillModel } from './hillMesh';
 import { SCATTER_MODELS } from './scatter';
 import { ROAD_STONES } from './roadStones';
+import { EXTRA_TREES } from './treeStyle';
 
 export type { ZoneOverridePlan };
 
@@ -41,6 +42,13 @@ export async function prepareZoneOverrides(zone: ZoneData, overrides?: AssetOver
     ? [...(hasHills ? SCATTER_MODELS : []), ...ROAD_STONES].filter((n) => overrides.has(n))
     : [];
 
+  // A few of the zone's trees are drawn as the extra HD conifers (see treeOverrideName).
+  const usedNames = overrides
+    ? overriddenModelNames(zone.items, zone.table, (n) => overrides.has(n))
+    : new Set<string>();
+  const hasTrees = [...usedNames].some((n) => /^tree\d+a?$/.test(n));
+  const extraNames = overrides && hasTrees ? EXTRA_TREES.filter((n) => overrides.has(n)) : [];
+
   const loader = new THREE.TextureLoader();
   await Promise.all([
     ...(overrides
@@ -50,7 +58,7 @@ export async function prepareZoneOverrides(zone: ZoneData, overrides?: AssetOver
         })
       : []),
     ...(overrides
-      ? [...overriddenModelNames(zone.items, zone.table, (n) => overrides.has(n))].map(async (name) => {
+      ? [...usedNames, ...extraNames].map(async (name) => {
           const r = await overrides.resolve(name);
           if (!r.fallback) plan.models.set(name, r.scene);
         })

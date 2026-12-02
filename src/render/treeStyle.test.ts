@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three/webgpu';
-import { TREE_VARIATION, ZONE_FOLIAGE, isPlantModel, styleInstances } from './treeStyle';
+import { TREE_VARIATION, ZONE_FOLIAGE, isPlantModel, styleInstances, treeOverrideName } from './treeStyle';
 
 const at = (x: number, z: number) => new THREE.Matrix4().makeTranslation(x, 0, z);
 
@@ -48,5 +48,25 @@ describe('styleInstances palette', () => {
     const reddish = colors.filter((c) => c.r > c.g).length;
     expect(reddish).toBeGreaterThan(40);
     expect(reddish).toBeLessThan(160);
+  });
+});
+
+describe('treeOverrideName', () => {
+  const all = () => true;
+  const names = Array.from({ length: 4000 }, (_, i) => treeOverrideName('tree3', i * 977, i * 431, all));
+  it('swaps a small, stable share of trees', () => {
+    const pines = names.filter((n) => n === 'pine_tall').length / names.length;
+    const spruces = names.filter((n) => n === 'spruce_dead').length / names.length;
+    expect(pines).toBeGreaterThan(0.015);
+    expect(pines).toBeLessThan(0.045);
+    expect(spruces).toBeGreaterThan(0.005);
+    expect(spruces).toBeLessThan(0.025);
+    expect(treeOverrideName('tree3', 977, 431, all)).toBe(names[1]);
+  });
+  it('leaves other models and missing extras alone', () => {
+    expect(treeOverrideName('tstone1', 0, 0, all)).toBe('tstone1');
+    expect(treeOverrideName('grove', 0, 0, all)).toBe('grove');
+    const swapped = names.findIndex((n) => n !== 'tree3');
+    expect(treeOverrideName('tree3', swapped * 977, swapped * 431, () => false)).toBe('tree3');
   });
 });

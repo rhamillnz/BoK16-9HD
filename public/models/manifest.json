@@ -91,6 +91,10 @@
     "church": { "file": "buildings/church.glb" },
     "temple": { "file": "buildings/temple.glb" },
     "illhouse": { "file": "buildings/illhouse.glb" },
-    "rftshack": { "file": "buildings/rftshack.glb" }
+    "rftshack": { "file": "buildings/rftshack.glb" },
+    "pine_tall": { "file": "nature/pine_tall.glb" },
+    "spruce_dead": { "file": "nature/spruce_dead.glb" },
+    "grave_mound": { "file": "props/grave_mound.glb" },
+    "trough": { "file": "props/trough.glb" }
   }
 }
