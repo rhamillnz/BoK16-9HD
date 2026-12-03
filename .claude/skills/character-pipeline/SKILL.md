@@ -96,6 +96,9 @@ Never send her through fit_party/add_cloth, and never overwrite a KEEP file.
   shoes kept). Keep that result.
 - **Farmgirl**: locked (see above).
 
+- **Gorath's sword**: the deployed `party_tripo/gorath.glb` in ISOBaK has its `weapon` node moved by
+  (+0.060, +0.057, -0.035) so the grip sits in the palm (2026-12-03). A rebuild or re-export loses this.
+
 ## 7. Rules learned
 
 - Trousers never get cloth bones.
