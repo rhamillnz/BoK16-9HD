@@ -49,8 +49,12 @@ Claude answers in a few lines: done, running, blocked. Taste decisions are parke
 - DONE lookout/warning bug: the scheduler dropped a story stage for good if the party left its circle while banter or a
   scene was playing (silent woods warning, so the lookout too). Fixed with a two-radius grace; tests added.
   94737f2. Not playtested (no GPU/browser tonight): needs Reuben to walk the silent woods road once.
-- IN PROGRESS Neon: LaMut hotspot data + scene mechanism on branch `iso/lamut-scenes`; then QA-branch re-review.
-  Blender/character-pipeline leftovers are waiting for the GPU.
+- DONE Neon item 2, reviewed by Claude: LaMut painted-town-art mechanism + hotspots, branch `iso/lamut-scenes`
+  (worktree `C:\ISOBaK-wt\lamut-scenes`), commit f39e481 (source + tests only, no art or game data). I read the whole
+  diff; 140 targeted tests, tsc, eslint, prettier all clean. Falls back to the 1993 scenes if a picture won't load.
+  Not played in a browser (no Chrome tonight). Neon's commit message lacks the Co-Authored-By line (cosmetic).
+- IN PROGRESS Neon item 3: re-review of `iso/tactics-qa` (code reading only). Item 1 (Blender character-pipeline
+  leftovers) is waiting for the GPU.
 
 ## Morning list (needs Reuben)
 1. Rout survivors: runners who reach the edge currently count as fled and are gone (no loot, no kill). Should fleeing
@@ -58,4 +62,6 @@ Claude answers in a few lines: done, running, blocked. Taste decisions are parke
 2. Fire fights when an enemy sees the party, and hiding bushes elsewhere: my notes say "ask first"; not touched.
 3. Walk the silent woods road once to confirm the warning and lookout now play.
 4. Approve the history clean-up plan (and whether to install git-filter-repo, a download), then it can be run.
-5. Merge/push decisions, Katala look, Crydee art direction, Gorath speed, GPU switch work (as before).
+5. Painted LaMut art is ON by default on `iso/lamut-scenes` (`?towns=original` switches it off). Keep that default?
+   Art licence still to be confirmed before release. Try it: open `?scene=1A` (street), `1B` (inn), `1C:smithy`.
+6. Merge/push decisions, Katala look, Crydee art direction, Gorath speed, GPU switch work (as before).
