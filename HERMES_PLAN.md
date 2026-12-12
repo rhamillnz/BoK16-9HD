@@ -76,4 +76,7 @@ Claude answers in a few lines: done, running, blocked. Taste decisions are parke
 6. Two parked design questions from Neon's browser QA (`C:\ISOBaK-wt\qa\docs\qa-combat-notes.md`, untracked):
    (a) in `?combat=classic` should End turn (T) stay visible beside Rest (R)? (b) Shove/Trip (V) is enabled before
    the hero is beside an enemy and then shows an empty target list; disable it until adjacent, or keep?
+   Hermes's suggestions (NOT Reuben's decision; Reuben to confirm, no code changed): (a) keep End turn visible, as in
+   the original UI and the keyboard shortcut; (b) disable Shove/Trip until the hero is beside an enemy, matching how
+   the panel greys other buttons.
 7. Merge/push decisions, Katala look, Crydee art direction, Gorath speed, GPU switch work (as before).
