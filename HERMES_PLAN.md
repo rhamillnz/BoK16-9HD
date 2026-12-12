@@ -73,10 +73,10 @@ Claude answers in a few lines: done, running, blocked. Taste decisions are parke
 4. Approve the history clean-up plan (and whether to install git-filter-repo, a download), then it can be run.
 5. Painted LaMut art is ON by default on `iso/lamut-scenes` (`?towns=original` switches it off). Keep that default?
    Art licence still to be confirmed before release. Try it: open `?scene=1A` (street), `1B` (inn), `1C:smithy`.
-6. Two parked design questions from Neon's browser QA (`C:\ISOBaK-wt\qa\docs\qa-combat-notes.md`, untracked):
-   (a) in `?combat=classic` should End turn (T) stay visible beside Rest (R)? (b) Shove/Trip (V) is enabled before
-   the hero is beside an enemy and then shows an empty target list; disable it until adjacent, or keep?
-   Hermes's suggestions (NOT Reuben's decision; Reuben to confirm, no code changed): (a) keep End turn visible, as in
-   the original UI and the keyboard shortcut; (b) disable Shove/Trip until the hero is beside an enemy, matching how
-   the panel greys other buttons.
+6. Neon's two combat UI questions:
+   (a) End turn (T) in `?combat=classic`: still in place, awaiting Reuben. Code check: classic ends each fighter's turn on
+   any action, a walk included, so T only skips with no effect; Guard (D) also skips, costs nothing and makes the fighter
+   harder to hit. Redundant in classic. Still needed in tactician/heroes to end a turn after one step.
+   (b) DONE (Reuben confirmed): Shove/Trip is greyed and V does nothing unless an enemy is directly beside the hero
+   (`e5adbef` on iso/tactics-fixes; not tried in a browser).
 7. Merge/push decisions, Katala look, Crydee art direction, Gorath speed, GPU switch work (as before).
