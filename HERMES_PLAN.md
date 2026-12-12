@@ -57,8 +57,10 @@ Claude answers in a few lines: done, running, blocked. Taste decisions are parke
   leftovers) is waiting for the GPU.
 
 ## Morning list (needs Reuben)
-1. Rout survivors: runners who reach the edge currently count as fled and are gone (no loot, no kill). Should fleeing
-   enemies (a) escape for good, (b) count as defeated for loot and the story, or (c) come back later? Design call.
+1. Rout survivors (checked in code, `src/combat/turns.ts:106`, `battle.ts:234`): a runner who reaches the edge is
+   `fled`; once every enemy is dead or fled the fight counts as WON (story stages continue as normal), but a fled
+   enemy leaves no body, so no loot from it, and it never comes back. Should runners (a) stay as is, (b) drop their
+   loot where they fled, or (c) return later as a fresh problem? Design call; nothing changed.
 2. Fire fights when an enemy sees the party, and hiding bushes elsewhere: my notes say "ask first"; not touched.
 3. Walk the silent woods road once to confirm the warning and lookout now play.
 4. Approve the history clean-up plan (and whether to install git-filter-repo, a download), then it can be run.
