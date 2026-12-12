@@ -53,8 +53,15 @@ Claude answers in a few lines: done, running, blocked. Taste decisions are parke
   (worktree `C:\ISOBaK-wt\lamut-scenes`), commit f39e481 (source + tests only, no art or game data). I read the whole
   diff; 140 targeted tests, tsc, eslint, prettier all clean. Falls back to the 1993 scenes if a picture won't load.
   Not played in a browser (no Chrome tonight). Neon's commit message lacks the Co-Authored-By line (cosmetic).
-- IN PROGRESS Neon item 3: re-review of `iso/tactics-qa` (code reading only). Item 1 (Blender character-pipeline
-  leftovers) is waiting for the GPU.
+- DONE Neon item 3, reviewed by Claude, verdict ACCEPT: `iso/tactics-qa` has no unmerged code. Checked myself:
+  `git cherry` shows both QA commits (2f72c71, 63fdeda) are already on `iso/tactics-fixes`, and the three files they
+  touch are identical on both branches. Neon's three notes hold: (1) the cycleCast mode-clearing fix has no dedicated
+  test, (2) the mode toggles (`toggleMove/Slash/Shoot/Assess`, `cycleCast`) in `src/game/combatController.ts` do not
+  check `yourTurn()` (confirmed in code; low risk, the panel greys buttons off-turn, but keyboard shortcuts could still
+  flip a mode during auto-combat), (3) the notes file is untracked in the qa worktree. None is urgent; left as a
+  tidy-up for a later session, no code changed.
+- WAITING FOR GPU: Neon item 1 (Blender character-pipeline leftovers: `CARBON_TASK_next.md`, `NEON_TASK_james_hem.md`).
+- Whole overnight queue is now done or parked; nothing runnable is left that avoids the GPU or needs Reuben.
 
 ## Morning list (needs Reuben)
 1. Rout survivors (checked in code, `src/combat/turns.ts:106`, `battle.ts:234`): a runner who reaches the edge is
@@ -66,4 +73,7 @@ Claude answers in a few lines: done, running, blocked. Taste decisions are parke
 4. Approve the history clean-up plan (and whether to install git-filter-repo, a download), then it can be run.
 5. Painted LaMut art is ON by default on `iso/lamut-scenes` (`?towns=original` switches it off). Keep that default?
    Art licence still to be confirmed before release. Try it: open `?scene=1A` (street), `1B` (inn), `1C:smithy`.
-6. Merge/push decisions, Katala look, Crydee art direction, Gorath speed, GPU switch work (as before).
+6. Two parked design questions from Neon's browser QA (`C:\ISOBaK-wt\qa\docs\qa-combat-notes.md`, untracked):
+   (a) in `?combat=classic` should End turn (T) stay visible beside Rest (R)? (b) Shove/Trip (V) is enabled before
+   the hero is beside an enemy and then shows an empty target list; disable it until adjacent, or keep?
+7. Merge/push decisions, Katala look, Crydee art direction, Gorath speed, GPU switch work (as before).
