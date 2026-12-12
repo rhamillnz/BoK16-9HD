@@ -41,3 +41,21 @@ Claude:
 
 ## Pokes
 Claude answers in a few lines: done, running, blocked. Taste decisions are parked, not escalated at night. Irreversible actions (push, delete, publish, spend) always wait for Reuben, even if relayed by Hermes.
+
+## Progress log (Claude, overnight 2026-12-12)
+- DONE `CREDITS.md`: Gemini concept pictures (Pug/Katala scenes, Crydee) credited. ISOBaK `iso/tactics-fixes` fa7e17e.
+- DONE history-cleaning plan drafted (NOT run): `C:\ISOBaK-wt\fixes\docs\HISTORY_CLEAN_PLAN.md`, 859b0c9. Finding: only
+  `scratch_tmp/` (commit c4c892a, 85 local branches) carries original text; nothing else matched.
+- DONE lookout/warning bug: the scheduler dropped a story stage for good if the party left its circle while banter or a
+  scene was playing (silent woods warning, so the lookout too). Fixed with a two-radius grace; tests added.
+  94737f2. Not playtested (no GPU/browser tonight): needs Reuben to walk the silent woods road once.
+- IN PROGRESS Neon: LaMut hotspot data + scene mechanism on branch `iso/lamut-scenes`; then QA-branch re-review.
+  Blender/character-pipeline leftovers are waiting for the GPU.
+
+## Morning list (needs Reuben)
+1. Rout survivors: runners who reach the edge currently count as fled and are gone (no loot, no kill). Should fleeing
+   enemies (a) escape for good, (b) count as defeated for loot and the story, or (c) come back later? Design call.
+2. Fire fights when an enemy sees the party, and hiding bushes elsewhere: my notes say "ask first"; not touched.
+3. Walk the silent woods road once to confirm the warning and lookout now play.
+4. Approve the history clean-up plan (and whether to install git-filter-repo, a download), then it can be run.
+5. Merge/push decisions, Katala look, Crydee art direction, Gorath speed, GPU switch work (as before).
