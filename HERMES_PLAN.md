@@ -78,3 +78,5 @@ Claude answers in a few lines: done, running, blocked. Taste decisions are parke
    (b) DONE (Reuben confirmed): Shove/Trip is greyed and V does nothing unless an enemy is directly beside the hero
    (`e5adbef` on iso/tactics-fixes; not tried in a browser).
 7. Merge/push decisions, Katala look, Crydee art direction, Gorath speed, GPU switch work (as before).
+8. House model (`docs/HOUSE_PLAN_OPUS.md`; Google imagery may not be used for it): which country is the
+   house in, does the council property file have drawings, and can you take the wall photos and tape measurements (section 3)?
