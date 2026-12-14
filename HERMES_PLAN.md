@@ -80,3 +80,6 @@ Claude answers in a few lines: done, running, blocked. Taste decisions are parke
 7. Merge/push decisions, Katala look, Crydee art direction, Gorath speed, GPU switch work (as before).
 8. House model (`docs/HOUSE_PLAN_OPUS.md`; Google imagery may not be used for it): which country is the
    house in, does the council property file have drawings, and can you take the wall photos and tape measurements (section 3)?
+9. Check that free RAM stayed stable overnight (rubinskiPC). After the basalt restart (2 GB resident budget, 3 GB
+   reserve) it read 11.1 GB free, then 5.4 of 31.1 GB at a later check the same evening with basalt at 15.3 GB working
+   set. The libsignal clean-up step fixed the full disk, not RAM.
