@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Road to town (film)</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+        overflow: hidden;
+      }
+      #stage {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      #out {
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        display: none;
+      }
+      #status {
+        position: fixed;
+        left: 8px;
+        top: 8px;
+        color: #ccc;
+        font: 12px monospace;
+      }
+    </style>
+    <script>
+      // Film time drives everything that animates: performance.now() reads it once the film has started, so
+      // TSL's time node, grass wind and any timer in the render path depend only on film time.
+      (() => {
+        const real = performance.now.bind(performance);
+        window.__filmClock = { live: false, t: 0, real };
+        performance.now = () => (window.__filmClock.live ? window.__filmClock.t * 1000 : real());
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <canvas id="out"></canvas>
+    <div id="status">loading…</div>
+    <script type="module" src="/src/film/main.ts"></script>
+  </body>
+</html>
