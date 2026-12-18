@@ -16,6 +16,7 @@ import {
   vertexColor,
 } from 'three/tsl';
 import { bumpedNormal } from './bump';
+import { footScree, footWobble } from './cliffFootNode';
 import { type RockMaps, groundSample, triplanar } from './pbrRock';
 import { SLOPE_START, TERRAIN_MACRO_SCALE, TERRAIN_PATCH_SCALE } from './terrainMaterial';
 
@@ -157,7 +158,24 @@ function hillCover(maps: HillCoverMaps) {
     .add(screeHeight.mul(screeAmt))
     .div(cover.max(0.001))
     .mul(HILL_BUMP * 0.8);
-  return { turf, moss, scree, turfAmt, mossAmt, screeAmt, streak, cover, height };
+  // The last stretch above the foot fades into the meadow apron's scree (same texture, scale and projection), with a
+  // ragged noisy edge, and darkens where the ground and the wall shut out the sky.
+  const footAmt = float(1).sub(smoothstep(0.5, 1.5, aboveFoot.add(footWobble().mul(0.45))));
+  const footShade = float(0.6).add(smoothstep(0, 1.4, aboveFoot).mul(0.4));
+  return {
+    turf,
+    moss,
+    scree,
+    turfAmt,
+    mossAmt,
+    screeAmt,
+    streak,
+    cover,
+    height,
+    footAmt,
+    footShade,
+    footScree: footScree(maps.scree),
+  };
 }
 
 /**
@@ -225,7 +243,7 @@ export function createHillMaterial(rock?: RockMaps, cover?: HillCoverMaps): THRE
     const bare = mix(ground, rock, rockAmt.mul(float(1).sub(plants.mul(0.7))));
     if (!coverNodes) return bare;
     // ?pbr=1: turf and moss over the ledges and tops, scree at the foot, damp streaks down the walls.
-    const { turf, moss, scree, turfAmt, mossAmt, screeAmt, streak } = coverNodes;
+    const { turf, moss, scree, turfAmt, mossAmt, screeAmt, streak, footAmt, footShade } = coverNodes;
     const turfColour = turf.mul(pow(lit, vec3(0.6)).mul(2.2)).mul(float(0.9).add(patch.mul(0.2)));
     const covered = mix(
       mix(mix(bare, scree.mul(mix(vec3(1), rockTint, 0.4)), screeAmt), moss, mossAmt),
@@ -233,7 +251,8 @@ export function createHillMaterial(rock?: RockMaps, cover?: HillCoverMaps): THRE
       turfAmt,
     );
     // Damp runs: darker and a little green-black, like water and algae down the stone.
-    return mix(covered, covered.mul(vec3(0.36, 0.42, 0.34)), streak);
+    const damp = mix(covered, covered.mul(vec3(0.36, 0.42, 0.34)), streak);
+    return mix(damp, coverNodes.footScree, footAmt).mul(footShade);
   })();
   material.colorNode = albedo;
   // With Tatami rock, its height map adds the fine ledges and cracks on top of the large procedural relief.
@@ -248,6 +267,9 @@ export function createHillMaterial(rock?: RockMaps, cover?: HillCoverMaps): THRE
       ? triplanar(rock.roughness).r.mul(float(1).sub(coverNodes.streak.mul(0.45)))
       : triplanar(rock.roughness).r;
   // The scene's ambient light is weak, so slopes facing away from the sun would go black: fake some bounce light.
-  material.emissiveNode = albedo.mul(HILL_BOUNCE);
+  // (Not at the foot, which the meadow beside it, unlit by bounce, must match.)
+  material.emissiveNode = coverNodes
+    ? albedo.mul(float(HILL_BOUNCE).mul(float(1).sub(coverNodes.footAmt.mul(0.85))))
+    : albedo.mul(HILL_BOUNCE);
   return material;
 }
