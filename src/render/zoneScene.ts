@@ -23,6 +23,7 @@ import { stripAcross, stripDirection } from './zoneStrip';
 export { stripAcross, stripDirection } from './zoneStrip';
 import { type RoadMaps, createMixedRoadMaterial } from './mixedRoadMaterial';
 import { highwayRecipes, pathRecipes, villageRecipes } from './roadMixes';
+import { buildCliffFootField, cliffFootTexture } from './cliffFoot';
 import { buildRoadField, roadFieldTexture, sampleRoadField } from './roadField';
 import { type VergeQuad, buildVergeGeometry, createVergeMaterial } from './vergeStrips';
 import { buildRiverBandGeometry, createRiverBandMaterial, riverOutline, shoreSpots } from './riverBanks';
@@ -456,13 +457,16 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   );
   const pbr = pbrRockRequested();
   const cliffMaps = pbr ? loadRockMaps('cliff_rock') : undefined;
+  const screeMaps = pbr ? loadRockMaps('scree') : undefined;
   const hillMaterial = createHillMaterial(
     cliffMaps,
-    cliffMaps
-      ? { turf: loadRockMaps('ledge_turf'), moss: loadRockMaps('cliff_moss'), scree: loadRockMaps('scree') }
-      : undefined,
+    cliffMaps ? { turf: loadRockMaps('ledge_turf'), moss: loadRockMaps('cliff_moss'), scree: screeMaps! } : undefined,
   );
   const boulderMaps = cliffMaps ? { rock: cliffMaps, moss: loadRockMaps('cliff_moss') } : undefined;
+  // Distance from the hills' foot (the new look): the meadow's scree and soil apron and the foot rocks and plants.
+  const cliffFootField =
+    pbr && hillCells.size ? buildCliffFootField([...hillCells.values()].flatMap((b) => b.positions)) : undefined;
+  const cliffFoot = cliffFootField ? { field: cliffFootField, texture: cliffFootTexture(cliffFootField) } : undefined;
   const meadowMaps = pbr ? loadRockMaps('meadow_ground') : undefined;
   const dirtMaps = pbr ? loadRockMaps('dirt_road') : undefined;
   const roadMaps: RoadMaps | undefined =
@@ -472,6 +476,7 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   // Where the cart roads and towns are, for paving near towns and for verges and ditches (?pbr=1).
   const roadField = pbr ? bakeRoadField(zone, terrainBatches.get(Terrain.Road)?.positions ?? []) : undefined;
   group.userData.roadField = roadField?.field;
+  group.userData.cliffFoot = cliffFoot?.field;
   if (pbr) {
     // Height above each hill's foot (fine grid, so the foot is the one right under the wall) for the scree band.
     const all = [...hillCells.values()].flatMap((b) => b.positions);
@@ -500,7 +505,11 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
             ? createMixedRoadMaterial(map, PATH_STYLE, roadMaps, pathRecipes(), villageRecipes(), roadField)
             : createRoadMaterial(map, PATH_STYLE)
           : strip === Terrain.Ground
-            ? createGrassGroundMaterial(map, meadowMaps)
+            ? createGrassGroundMaterial(
+                map,
+                meadowMaps,
+                cliffFoot && screeMaps ? { field: cliffFoot, scree: screeMaps } : undefined,
+              )
             : strip === Terrain.River
               ? createWaterMaterial(map)
               : createTerrainMaterial(map, strip);

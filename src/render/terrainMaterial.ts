@@ -14,6 +14,7 @@ import {
   vec3,
 } from 'three/tsl';
 import { bumpedNormal } from './bump';
+import { type CliffFootNode, cliffFootDist, footScree, footWobble } from './cliffFootNode';
 import { type PbrMaps, colourDetail, groundSample } from './pbrRock';
 
 /** Noise scales in world units (1 unit = 100 game units): macro hides tiling, patches add colour drift. */
@@ -72,7 +73,19 @@ export const GRASS_TILE = 4;
 /** Bump height (render units) of the meadow height map. */
 const GRASS_HEIGHT = 0.04;
 
-export function createGrassGroundMaterial(map: THREE.Texture, meadow?: PbrMaps): THREE.MeshStandardNodeMaterial {
+/** Darker soil between the scree and the grass at the hills' foot (linear). */
+const FOOT_SOIL = vec3(0.17, 0.125, 0.08);
+
+/**
+ * `foot` (the new look): an apron at the hills' foot, by the cliff-foot distance field: scree right at the wall (the
+ * same scree as the hill's own foot), then darker soil, then thinner, yellower grass, with band widths wobbling by
+ * noise and a soft contact shadow against the wall.
+ */
+export function createGrassGroundMaterial(
+  map: THREE.Texture,
+  meadow?: PbrMaps,
+  foot?: { field: CliffFootNode; scree: PbrMaps },
+): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
   const p = positionWorld.xz;
   // Blade grain: noise stretched a little along a slowly turning direction, fine and coarse.
@@ -108,6 +121,18 @@ export function createGrassGroundMaterial(map: THREE.Texture, meadow?: PbrMaps):
     const speck = smoothstep(0.8, 0.88, mx_noise_float(p.mul(6.0).add(2.7)).mul(0.5).add(0.5)).mul(cluster);
     const flower = mix(FLOWER_WHITE, FLOWER_YELLOW, step(0.5, mx_noise_float(p.mul(3.1)).mul(0.5).add(0.5)));
     grass = mix(grass, flower, speck.mul(0.8));
+    if (foot) {
+      const raw = cliffFootDist(foot.field);
+      const d = raw.add(footWobble().mul(1.6));
+      const thin = float(1).sub(smoothstep(2.6, 5.5, d));
+      grass = mix(grass, mix(grass, DRY_GRASS, 0.55).mul(vec3(1.05, 1, 0.8)), thin.mul(0.7));
+      const soil = float(1).sub(smoothstep(1.3, 2.8, d));
+      grass = mix(grass, mix(FOOT_SOIL, grass, 0.3), soil.mul(0.7));
+      const screeAmt = float(1).sub(smoothstep(0.4, 1.5, d));
+      grass = mix(grass, footScree(foot.scree), screeAmt);
+      // Contact shadow: the wall shuts out half the sky right at its foot.
+      grass = grass.mul(float(0.7).add(smoothstep(0, 2.5, raw).mul(0.3)));
+    }
     // Steep banks read darker, as on other terrain.
     const slope = float(1).sub(normalWorld.y.abs());
     return grass.mul(float(1).sub(smoothstep(SLOPE_START, SLOPE_END, slope).mul(SLOPE_DARKEN)));
