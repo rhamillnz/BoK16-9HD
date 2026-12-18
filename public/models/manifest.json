@@ -118,7 +118,7 @@
     "tg_tree9a": { "file": "nature/tg/hawthorn.glb", "scale": 1.0819 },
     "tg_bush1": { "file": "nature/tg/hazel.glb", "scale": 0.4978 },
     "tg_bush3": { "file": "nature/tg/hazel.glb", "scale": 0.7359 },
-    "tg_bush2": { "file": "nature/tg/holly.glb", "scale": 0.5916 },
-    "tg_bush5": { "file": "nature/tg/holly.glb", "scale": 0.596 }
+    "tg_bush2": { "file": "nature/tg/hazel.glb", "scale": 0.5801 },
+    "tg_bush5": { "file": "nature/tg/hazel.glb", "scale": 0.5844 }
   }
 }

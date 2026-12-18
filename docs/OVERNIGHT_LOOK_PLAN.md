@@ -108,3 +108,7 @@ For each item: before shots → change → after shots → Decision checks → g
   scaled to each kit slot's height. Own TSL material: no metal/AO/vertex colour, matte leaf cards with glow and wind
   sway driven by TreeGen's `_wind` attribute. Ferns, bush4, grove and the Pixal3D extras keep the kit look (TreeGen's
   bracken exported as a 4-triangle card). Decision 3-trees filed (better / blobs / floating / glow A-B).
+  Decision 3-trees: better yes 0.71, floating no 0.74, glow B 0.73 (kept), blobs yes 0.52, so back on the queue.
+- **3b. Tree blobs** (this commit, "Trees: no dark blobs"): the hill holly read as dark dots and the Pixal3D dead
+  spruce as a black tree, so under ?pbr=1 the holly slots use hazel and the Pixal3D extras are not placed.
+  Re-check filed as 3-trees-blobs.

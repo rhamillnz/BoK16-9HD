@@ -50,11 +50,12 @@ export async function prepareZoneOverrides(zone: ZoneData, overrides?: AssetOver
     ? overriddenModelNames(zone.items, zone.table, (n) => overrides.has(n))
     : new Set<string>();
   const hasTrees = [...usedNames].some((n) => /^tree\d+a?$/.test(n));
-  const extraNames = overrides && hasTrees ? EXTRA_TREES.filter((n) => overrides.has(n)) : [];
-  const decorNames = overrides ? neededExtraProps(zone.items, zone.table, (n) => overrides.has(n), zone.zone) : [];
-
+  // With ?pbr=1 the TreeGen species (bare oak included) give the variety, and the dark Pixal3D extras read as blobs.
   const pbr = pbrRockRequested();
   const has = (n: string) => overrides?.has(n) ?? false;
+  const extraNames = overrides && hasTrees && !pbr ? EXTRA_TREES.filter((n) => overrides.has(n)) : [];
+  const decorNames = overrides ? neededExtraProps(zone.items, zone.table, (n) => overrides.has(n), zone.zone) : [];
+
   const loader = new THREE.TextureLoader();
   await Promise.all([
     ...(overrides

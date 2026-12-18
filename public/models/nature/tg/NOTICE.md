@@ -16,4 +16,3 @@ textures resized to 512 px and stored as WebP. Heights are fitted to the kit tre
 | dead.glb | English Oak, no foliage | 21 |
 | hawthorn.glb | Common Hawthorn (Crataegus monogyna) | 4 |
 | hazel.glb | Common Hazel (Corylus avellana) | 2 |
-| holly.glb | English Holly (Ilex aquifolium) | 6 |
