@@ -54,8 +54,8 @@ export interface FloraOptions {
 }
 
 export const DEFAULT_FLORA: Omit<FloraOptions, 'seed'> = {
-  density: { meadow: 0.3, ledge: 0.7, verge: 2.4, shore: 2.2, foot: 1 },
-  cover: { meadow: 0.5, ledge: 0.72, verge: 0.65, shore: 0.85, foot: 0.8 },
+  density: { meadow: 0.3, ledge: 0.7, verge: 2.4, shore: 1.1, foot: 1 },
+  cover: { meadow: 0.5, ledge: 0.72, verge: 0.65, shore: 0.6, foot: 0.8 },
 };
 
 /** Smooth value noise in [0, 1] on a grid of `cell`, seeded. */

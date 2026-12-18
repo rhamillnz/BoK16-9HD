@@ -13,8 +13,8 @@ import { useTreeGenMaterials } from './treeGenMaterial';
 
 /** Cell size, streaming radius around the view focus, and the camera distance inside which plants use LOD0. */
 export const FLORA_CELL = 24;
-export const FLORA_RADIUS = 90;
-export const FLORA_NEAR = 34;
+export const FLORA_RADIUS = 75;
+export const FLORA_NEAR = 20;
 /** Milliseconds per frame spent building cells (at least one cell is built when any is missing). */
 const BUILD_BUDGET_MS = 4;
 
