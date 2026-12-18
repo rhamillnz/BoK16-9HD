@@ -181,3 +181,11 @@ For each item: before shots → change → after shots → Decision checks → g
   unhooked test module (the TSL port itself works). Open for the morning: the crater's look (bigger blow, debris,
   a camera-facing flash), raised sunken-lane banks done properly (grass on top, collision), bridges for a zone that
   has them, the item-2 streaks at a coin flip, and the river code building a second height field (load time only).
+
+## Default look (19 Dec, Reuben's picks from compare.html)
+
+- **Default look on** (this commit): the new look is the game's default in the game and the film; `?pbr=0` gives the
+  old look (`pbrLookFromSearch`, tested). HEAD already matched the picks (boulders brightness B 1.25, ledges after13,
+  trees after6, motes off, props after4, verges after5, river after3, grade b2, way stones after2, road mixes by
+  place); the wooden signs get the light old-wood scan again (wood-after3). Real game, uncapped, 1600x900:
+  Chapter 1 start 87 -> 67 fps, first town (zone 1 village) 91 -> 74 fps. Shots in shots/pbr/night/default-look/.

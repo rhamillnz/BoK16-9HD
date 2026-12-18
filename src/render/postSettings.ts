@@ -109,10 +109,10 @@ export const PBR_GRADES: Record<PbrGrade, Partial<PostSettings>> = {
 
 export const DEFAULT_PBR_GRADE: PbrGrade = 'b';
 
-/** The grade a page asks for: none without ?pbr=1, else ?grade= when valid, else the default. */
+/** The grade a page asks for: none with ?pbr=0 (the old look), else ?grade= when valid, else the default. */
 export function pbrGradeFromSearch(search: string): PbrGrade | undefined {
   const q = new URLSearchParams(search);
-  if (q.get('pbr') !== '1') return undefined;
+  if (q.get('pbr') === '0') return undefined;
   const g = q.get('grade');
   return g === 'a' || g === 'b' || g === 'c' ? g : DEFAULT_PBR_GRADE;
 }

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_PBR_GRADE, PBR_GRADES, POST_PRESETS, gradedPreset, pbrGradeFromSearch } from './postSettings';
 
 describe('pbrGradeFromSearch', () => {
-  it('applies only with ?pbr=1', () => {
-    expect(pbrGradeFromSearch('')).toBeUndefined();
-    expect(pbrGradeFromSearch('?grade=b')).toBeUndefined();
+  it('applies by default and not with ?pbr=0', () => {
+    expect(pbrGradeFromSearch('')).toBe(DEFAULT_PBR_GRADE);
+    expect(pbrGradeFromSearch('?grade=c')).toBe('c');
     expect(pbrGradeFromSearch('?pbr=0&grade=b')).toBeUndefined();
   });
 

@@ -19,8 +19,14 @@ export type PbrMaps = RockMaps;
 /** World units (BaK/100) covered by one repeat of the rock texture: a person is about 1.8 tall. */
 export const ROCK_TILE = 12;
 
+/** The new look (Tatami materials, ledges, TreeGen trees, road props, grade) is the default; `?pbr=0` gives the old one. */
+export function pbrLookFromSearch(search: string): boolean {
+  return new URLSearchParams(search).get('pbr') !== '0';
+}
+
+/** Whether this page uses the new look (never outside a browser, so tests and tools build the plain scene). */
 export function pbrRockRequested(): boolean {
-  return typeof location !== 'undefined' && new URLSearchParams(location.search).get('pbr') === '1';
+  return typeof location !== 'undefined' && pbrLookFromSearch(location.search);
 }
 
 export function loadRockMaps(name = 'cliff_rock'): PbrMaps {

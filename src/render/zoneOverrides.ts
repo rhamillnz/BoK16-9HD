@@ -74,8 +74,9 @@ export async function prepareZoneOverrides(zone: ZoneData, overrides?: AssetOver
           const r = await overrides.resolve(key);
           if (r.fallback) return;
           if (key !== name) useTreeGenMaterials(r.scene);
-          // Wooden signs keep the kit's own grain: an old-wood scan over it striped across the boards (9-wood).
-          if (pbr && waySignKind(name) === 'stone') useWaySignMaterials(r.scene, 'stone');
+          // Stone markers get weathered rock, wooden signs a light old-wood scan (Reuben chose wood-after3).
+          const sign = pbr ? waySignKind(name) : undefined;
+          if (sign) useWaySignMaterials(r.scene, sign);
           plan.models.set(name, r.scene);
         })
       : []),
