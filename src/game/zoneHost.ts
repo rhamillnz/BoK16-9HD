@@ -1,9 +1,11 @@
 import * as THREE from 'three/webgpu';
 import type { ResourceArchive } from '../formats/archive';
+import { createDriftMotes } from '../render/driftMotes';
 import { createGrass, type Grass } from '../render/grass';
 import { createGroundSampler, groundIsGrassy, roadEdgePoints } from '../render/grassGround';
 import { buildOverrideMeshes } from '../render/overrideResolve';
 import { DEFAULT_ROAD_STONES, ROAD_STONE_CHUNK, ROAD_STONE_FAR, roadStonePlacements } from '../render/roadStones';
+import { pbrRockRequested } from '../render/pbrRock';
 import { prepareZoneOverrides, type ZoneOverridePlan } from '../render/zoneOverrides';
 import { WORLD_SCALE, buildZoneScene, collectTerrainTriangles, type ZoneScene } from '../render/zoneScene';
 import { buildHeightField, type HeightField } from '../world/heightField';
@@ -65,10 +67,12 @@ export async function loadZoneScene(archive: ResourceArchive, zone: number, pare
   if (!isUndergroundZone(zone)) addRoadStones(scene, data, overrides, heightField);
   // No grass underground: an inert stand-in keeps the quality switch and disposal calls harmless.
   // No grass underground or on snow.
-  const grass =
-    isUndergroundZone(zone) || !groundIsGrassy(data)
-      ? noGrass()
-      : createGrass(parent, createGroundSampler(data, heightField));
+  const outdoors = !isUndergroundZone(zone) && groundIsGrassy(data);
+  const sampler = outdoors ? createGroundSampler(data, heightField) : undefined;
+  const pbr = pbrRockRequested();
+  const grass = sampler ? createGrass(parent, sampler, { gusts: pbr }) : noGrass();
+  // Pollen and falling leaves in the gusts (?pbr=1).
+  if (sampler && pbr) scene.group.add(createDriftMotes(sampler));
   const info = `zone ${zone}: ${scene.stats.meshItems} meshes, ${scene.stats.sprites} sprites, ${Math.round(scene.stats.triangles / 1000)}k tris, ${scene.collision.length} colliders`;
   return { zone, data, scene, heightField, grass, info };
 }

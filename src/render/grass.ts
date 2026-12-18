@@ -12,6 +12,7 @@ import {
   time,
   transformNormalToView,
   uniform,
+  vertexStage,
   vec3,
 } from 'three/tsl';
 import {
@@ -25,6 +26,7 @@ import {
   type GrassSettings,
   type GroundSampler,
 } from './grassMath';
+import { WIND_DIR, gustNode } from './windField';
 
 /**
  * Stylised GPU-instanced grass: clumps of tapered blades scattered on Ground-terrain areas in a ring of
@@ -47,7 +49,13 @@ export interface GrassOptions {
   quality?: GrassQuality | 'off';
   /** Base colour (0..1 sRGB); defaults to the sampler's `color`. */
   color?: [number, number, number];
+  /** Gust fronts (windField.ts) that bend the blades downwind and lighten their tips as they pass (?pbr=1). */
+  gusts?: boolean;
 }
+
+/** Extra lean of a blade tip in a full gust (share of its height), and how much paler the tip turns. */
+export const GUST_LEAN = 0.55;
+export const GUST_SHEEN = 0.22;
 
 const ENTRY = 8; // floats per scattered clump: x, y, z, yaw, scale, phase, tint, lodKey
 const BLADES = 5;
@@ -122,6 +130,7 @@ export function createGrass(scene: THREE.Scene, sampleGround: GroundSampler, opt
   const aParams = attribute<'vec4'>('aParams', 'vec4');
   const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide });
   const tNode = positionLocal.y; // blades are unit height
+  const gust = options.gusts ? gustNode(aOffset.x, aOffset.z, time) : float(0);
   material.positionNode = Fn(() => {
     const centre = aOffset.xyz;
     // Fade clumps to nothing at the ring edge so streaming never pops.
@@ -137,14 +146,18 @@ export function createGrass(scene: THREE.Scene, sampleGround: GroundSampler, opt
     const swell = sin(time.mul(1.5).add(centre.x.mul(0.35)).add(centre.z.mul(0.25)).add(aParams.y));
     const flutter = sin(time.mul(3.4).add(centre.x.mul(1.1)).add(aParams.y.mul(2)));
     const sway = swell.mul(0.6).add(flutter.mul(0.18)).mul(tNode.mul(tNode)).mul(s).mul(0.45);
-    return centre.add(vec3(x.add(sway), y, z.add(sway.mul(0.4))));
+    const lean = gust.mul(tNode.mul(tNode)).mul(s).mul(GUST_LEAN);
+    return centre.add(vec3(x.add(sway).add(lean.mul(WIND_DIR[0])), y, z.add(sway.mul(0.4)).add(lean.mul(WIND_DIR[1]))));
   })();
   // Soft stylised shading: every blade is lit as if facing up, regardless of side.
   material.normalNode = transformNormalToView(vec3(0, 1, 0));
   material.colorNode = Fn(() => {
     const t = tNode.clamp(0, 1);
     const varied = mix(uRoot, uTip, t.mul(0.9).add(aParams.z.mul(0.2)));
-    return varied.mul(aParams.z.mul(0.3).add(0.85));
+    const shade = varied.mul(aParams.z.mul(0.3).add(0.85));
+    if (!options.gusts) return shade;
+    // Gusts flatten the blades and show their paler undersides: a ripple of light running across the field.
+    return shade.mul(vertexStage(gust).mul(t).mul(GUST_SHEEN).add(1));
   })();
 
   const mesh = new THREE.Mesh(geometry, material);

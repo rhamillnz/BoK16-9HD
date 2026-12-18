@@ -1,8 +1,11 @@
 import * as THREE from 'three/webgpu';
 import { attribute, cos, diffuseColor, positionLocal, sin, time, vec3 } from 'three/tsl';
+import { WIND_DIR, gustNode } from './windField';
 
 /** Sway of a leaf card at full weight and flexibility, in world units. */
 export const LEAF_SWAY = 0.14;
+/** Extra downwind push of a leaf card at full weight in a full gust (windField.ts). */
+export const LEAF_GUST = 0.35;
 /** Leaves catch some of the sky through themselves: this share of their colour is added back unlit. */
 export const LEAF_GLOW = 0.32;
 
@@ -38,7 +41,8 @@ export function treeGenMaterial(src: THREE.MeshStandardMaterial, leaves: boolean
     sin(t.mul(2.1).add(phase.mul(1.7))).mul(0.35),
     cos(t.mul(1.1).add(phase)),
   );
-  m.positionNode = p.add(sway.mul(amp));
+  const gust = gustNode(p.x, p.z, t).mul(wind.x).mul(LEAF_GUST);
+  m.positionNode = p.add(sway.mul(amp)).add(vec3(gust.mul(WIND_DIR[0]), gust.mul(-0.15), gust.mul(WIND_DIR[1])));
   m.emissiveNode = diffuseColor.rgb.mul(LEAF_GLOW);
   return m;
 }

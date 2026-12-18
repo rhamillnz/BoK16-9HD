@@ -112,3 +112,8 @@ For each item: before shots → change → after shots → Decision checks → g
 - **3b. Tree blobs** (this commit, "Trees: no dark blobs"): the hill holly read as dark dots and the Pixal3D dead
   spruce as a black tree, so under ?pbr=1 the holly slots use hazel and the Pixal3D extras are not placed.
   Re-check filed as 3-trees-blobs.
+- **4. Animated ground life** (this commit, "Ground life"): one wind (`windField.ts`: breeze plus wavy gust fronts
+  travelling downwind, CPU twin for tests) drives a gust lean and tip sheen on the grass and a downwind push on the
+  TreeGen leaves; `driftMotes.ts` adds 220 pollen specks and 70 tumbling leaves in a box around the view's ground
+  point, all placed in the vertex shader (one draw call). All ?pbr=1 only. The first pollen was too big and bright
+  (read as confetti) and was cut down. Decision 4-life filed (confetti / distracting).
