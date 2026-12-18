@@ -22,7 +22,7 @@ import { createHillMaterial } from './hillMaterial';
 import { stripAcross, stripDirection } from './zoneStrip';
 export { stripAcross, stripDirection } from './zoneStrip';
 import { type RoadMaps, createMixedRoadMaterial } from './mixedRoadMaterial';
-import { HIGHWAY, PATH, VILLAGE, chosenRecipe } from './roadRecipes';
+import { highwayRecipes, pathRecipes, villageRecipes } from './roadMixes';
 import { buildRoadField, roadFieldTexture, sampleRoadField } from './roadField';
 import { type VergeQuad, buildVergeGeometry, createVergeMaterial } from './vergeStrips';
 import { buildHeightField } from '../world/heightField';
@@ -465,25 +465,11 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     const material =
       strip === Terrain.Road
         ? roadMaps
-          ? createMixedRoadMaterial(
-              map,
-              ROAD_STYLE,
-              roadMaps,
-              chosenRecipe(HIGHWAY, 'highway'),
-              chosenRecipe(VILLAGE, 'village'),
-              roadField,
-            )
+          ? createMixedRoadMaterial(map, ROAD_STYLE, roadMaps, highwayRecipes(), villageRecipes(), roadField)
           : createRoadMaterial(map, ROAD_STYLE)
         : strip === Terrain.Path
           ? roadMaps
-            ? createMixedRoadMaterial(
-                map,
-                PATH_STYLE,
-                roadMaps,
-                chosenRecipe(PATH, 'path'),
-                chosenRecipe(VILLAGE, 'village'),
-                roadField,
-              )
+            ? createMixedRoadMaterial(map, PATH_STYLE, roadMaps, pathRecipes(), villageRecipes(), roadField)
             : createRoadMaterial(map, PATH_STYLE)
           : strip === Terrain.Ground
             ? createGrassGroundMaterial(map, meadowMaps)

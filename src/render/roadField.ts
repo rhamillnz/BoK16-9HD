@@ -4,7 +4,9 @@ import * as THREE from 'three/webgpu';
  * A zone-wide map of where the roads and towns are, baked once when the zone is built and sampled by the
  * road and grass shaders (render units: x east, z south):
  *  - `dist`: distance from the nearest cart-road strip (0 on the road), for verges and ditches;
- *  - `town`: 1 in and around a town, fading to 0 in the country, for paving roads near towns.
+ *  - `town`: 1 in and around a town, fading to 0 in the country, for paving roads near towns;
+ *  - `remote`: 0 near a town, rising to 1 far out in the wilds (REMOTE_FAR), for wilder roads far from towns;
+ *  - `core`: 1 where town buildings stand thick (a town centre), 0 on its outer streets and outside it.
  * Pure data (plus a texture builder) so it can be unit-tested without a GPU.
  */
 export interface RoadField {
@@ -16,6 +18,8 @@ export interface RoadField {
   h: number;
   dist: Float32Array;
   town: Float32Array;
+  remote: Float32Array;
+  core: Float32Array;
 }
 
 /** Distances beyond this (render units) are stored as this; the texture spans 0..MAX_DIST. */
@@ -26,6 +30,11 @@ export const TOWN_RADIUS = 45;
 /** Town weight is 1 within TOWN_NEAR of a town building and 0 beyond TOWN_FAR (render units). */
 export const TOWN_NEAR = 22;
 export const TOWN_FAR = 60;
+/** Remoteness is 0 out to TOWN_FAR from a town building and 1 from REMOTE_FAR (render units). */
+export const REMOTE_FAR = 4000;
+/** A town building adds up to 1 to the centre density within CORE_RADIUS; core is 1 at CORE_FULL. */
+export const CORE_RADIUS = 60;
+export const CORE_FULL = 3;
 
 const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -148,6 +157,8 @@ export function buildRoadField(
 
   const towns = townBuildings(buildings);
   const town = new Float32Array(w * h);
+  const remote = new Float32Array(w * h).fill(1);
+  const core = new Float32Array(w * h);
   if (towns.length) {
     const seed = new Uint8Array(w * h);
     for (const b of towns) {
@@ -156,26 +167,48 @@ export function buildRoadField(
       if (i >= 0 && j >= 0 && i < w && j < h) seed[j * w + i] = 1;
     }
     const td = distanceTransform(seed, w, h);
-    for (let i = 0; i < town.length; i++) town[i] = 1 - smoothstep(TOWN_NEAR, TOWN_FAR, td[i]! * cell);
+    for (let i = 0; i < town.length; i++) {
+      town[i] = 1 - smoothstep(TOWN_NEAR, TOWN_FAR, td[i]! * cell);
+      remote[i] = smoothstep(TOWN_FAR, REMOTE_FAR, td[i]! * cell);
+    }
+    // Centre density: each town building adds a soft bump; dense clusters are the town centre.
+    const density = new Float32Array(w * h);
+    const rc = Math.ceil(CORE_RADIUS / cell);
+    for (const b of towns) {
+      const bi = Math.round((b.x - minX) / cell),
+        bj = Math.round((b.z - minZ) / cell);
+      for (let j = Math.max(0, bj - rc); j <= Math.min(h - 1, bj + rc); j++)
+        for (let i = Math.max(0, bi - rc); i <= Math.min(w - 1, bi + rc); i++) {
+          const d = Math.hypot(minX + i * cell - b.x, minZ + j * cell - b.z);
+          density[j * w + i]! += 1 - smoothstep(CORE_RADIUS * 0.5, CORE_RADIUS, d);
+        }
+    }
+    for (let i = 0; i < core.length; i++) core[i] = smoothstep(CORE_FULL - 1.5, CORE_FULL, density[i]!);
   }
-  return { minX, minZ, cell, w, h, dist, town };
+  return { minX, minZ, cell, w, h, dist, town, remote, core };
 }
 
 /** Field value at a render-space point (nearest cell; outside the grid: far from roads and towns). */
-export function sampleRoadField(f: RoadField, x: number, z: number): { dist: number; town: number } {
+export function sampleRoadField(
+  f: RoadField,
+  x: number,
+  z: number,
+): { dist: number; town: number; remote: number; core: number } {
   const i = Math.round((x - f.minX) / f.cell),
     j = Math.round((z - f.minZ) / f.cell);
-  if (i < 0 || j < 0 || i >= f.w || j >= f.h) return { dist: ROAD_FIELD_MAX_DIST, town: 0 };
-  return { dist: f.dist[j * f.w + i]!, town: f.town[j * f.w + i]! };
+  if (i < 0 || j < 0 || i >= f.w || j >= f.h) return { dist: ROAD_FIELD_MAX_DIST, town: 0, remote: 1, core: 0 };
+  const k = j * f.w + i;
+  return { dist: f.dist[k]!, town: f.town[k]!, remote: f.remote[k]!, core: f.core[k]! };
 }
 
-/** RGBA8 texture: R = dist / ROAD_FIELD_MAX_DIST, G = town. Row j is z = minZ + j·cell (no flip). */
+/** RGBA8 texture: R = dist / ROAD_FIELD_MAX_DIST, G = town, B = remote, A = core. Row j is z = minZ + j·cell. */
 export function roadFieldTexture(f: RoadField): THREE.DataTexture {
   const data = new Uint8Array(f.w * f.h * 4);
   for (let i = 0; i < f.w * f.h; i++) {
     data[i * 4] = Math.round((f.dist[i]! / ROAD_FIELD_MAX_DIST) * 255);
     data[i * 4 + 1] = Math.round(f.town[i]! * 255);
-    data[i * 4 + 3] = 255;
+    data[i * 4 + 2] = Math.round(f.remote[i]! * 255);
+    data[i * 4 + 3] = Math.round(f.core[i]! * 255);
   }
   const tex = new THREE.DataTexture(data, f.w, f.h, THREE.RGBAFormat);
   tex.colorSpace = THREE.NoColorSpace;

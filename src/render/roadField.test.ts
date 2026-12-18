@@ -36,6 +36,20 @@ describe('buildRoadField', () => {
     expect(sampleRoadField(f, 90, 0).town).toBeLessThan(0.1);
   });
 
+  it('rates remoteness from towns and finds the dense town centre', () => {
+    const road = [0, 0, -5, 5000, 0, -5, 5000, 0, 5, 0, 0, -5, 5000, 0, 5, 0, 0, 5];
+    const town = [0, 10, 20, 30, 40].flatMap((x) => [
+      { x, z: 20 },
+      { x, z: 35 },
+    ]);
+    const f = buildRoadField(road, town)!;
+    expect(sampleRoadField(f, 20, 25).core).toBeGreaterThan(0.9);
+    expect(sampleRoadField(f, 20, 25).remote).toBe(0);
+    expect(sampleRoadField(f, 150, 0).core).toBe(0);
+    expect(sampleRoadField(f, 4900, 0).remote).toBe(1);
+    expect(buildRoadField(ROAD, [])!.remote[0]).toBe(1);
+  });
+
   it('returns nothing for a zone without roads', () => {
     expect(buildRoadField([], [])).toBeUndefined();
   });

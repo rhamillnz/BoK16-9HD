@@ -22,6 +22,7 @@ import { bumpedNormal } from './bump';
 import { type PbrMaps, colourDetail, groundSample } from './pbrRock';
 import type { RoadStyle } from './roadMaterial';
 import { type RoadFieldNode, sampleRoadFieldNode } from './roadFieldNode';
+import type { RecipeMix } from './roadMixes';
 import type { RoadRecipe } from './roadRecipes';
 import { weatherLight } from './weatherUniforms';
 
@@ -61,15 +62,16 @@ const MUD = vec3(0.1, 0.075, 0.05);
 const PUDDLE = vec3(0.075, 0.085, 0.1);
 
 /**
- * `country` is the recipe out in the wilds, `village` the one in towns; the strip blends between them with the
- * road field's town weight (cart roads start paving further out than footpaths).
+ * `country` is the recipe mix out in the wilds, `village` the one in towns; the strip blends between them with the
+ * road field's town weight (cart roads start paving further out than footpaths). Each mix weighs its recipes by
+ * place (remoteness, town centre) and noise.
  */
 export function createMixedRoadMaterial(
   map: THREE.Texture,
   style: RoadStyle,
   maps: RoadMaps,
-  country: RoadRecipe,
-  village: RoadRecipe,
+  country: RecipeMix,
+  village: RecipeMix,
   field?: RoadFieldNode,
 ): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({
@@ -86,10 +88,27 @@ export function createMixedRoadMaterial(
     smoothstep(float(1).sub(amount).sub(soft), float(1).sub(amount).add(soft), n);
 
   // ---- The recipe for this spot: country → village with the town weight ----
-  const town = field ? sampleRoadFieldNode(field).town : float(0);
+  const sampled = field ? sampleRoadFieldNode(field) : undefined;
+  const town = sampled ? sampled.town : float(0);
+  const place = {
+    town,
+    remote: sampled ? sampled.remote : float(1),
+    core: sampled ? sampled.core : float(0),
+    noise: n01,
+  };
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const blend = (m: RecipeMix) => {
+    const parts = m(place);
+    const total = parts.reduce((a: any, e) => a.add(e.w), float(0)).max(1e-4);
+    return (k: keyof Omit<RoadRecipe, 'name'>) =>
+      parts.reduce((a: any, e) => a.add(e.w.mul(e.recipe[k])), float(0)).div(total);
+  };
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+  const countryAt = blend(country),
+    villageAt = blend(village);
   const ragged = town.add(n01(0.02, 3.1).sub(0.5).mul(0.3));
   const inTown = style.ruts ? smoothstep(0.45, 0.75, ragged) : smoothstep(0.55, 0.8, ragged);
-  const r = (k: keyof Omit<RoadRecipe, 'name'>) => mix(float(country[k]), float(village[k]), inTown);
+  const r = (k: keyof Omit<RoadRecipe, 'name'>) => mix(countryAt(k), villageAt(k), inTown);
   const cobbleAmt = r('cobble'),
     gravelAmt = r('gravel'),
     missing = r('missing'),

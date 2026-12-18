@@ -1,7 +1,7 @@
 /**
  * Road surface recipes (?pbr=1): what a stretch of road is made of and how worn it is. Each strip blends from its
  * country recipe (highway for cart roads, path for footpaths) to the village recipe as it nears a town.
- * Pick with ?village=1..4&highway=1..4&path=1..4 (default 1).
+ * By default each kind is a mix by place (see roadMixes.ts); ?village=1..4&highway=1..4&path=1..4 force one.
  *
  * All amounts are 0..1 unless noted.
  */

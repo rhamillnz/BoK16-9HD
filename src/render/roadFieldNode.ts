@@ -8,11 +8,11 @@ export interface RoadFieldNode {
   texture: THREE.DataTexture;
 }
 
-/** TSL: distance from the cart road (render units) and town weight (0..1) at the fragment's world position. */
+/** TSL: distance from the cart road (render units), town weight, remoteness and town-centre weight (0..1). */
 export function sampleRoadFieldNode(f: RoadFieldNode) {
   const { minX, minZ, cell, w, h } = f.field;
   // Cell i is centred on minX + i·cell, which is texel centre (i + 0.5) / w.
   const fieldUv = positionWorld.xz.sub(vec2(minX, minZ)).div(cell).add(0.5).div(vec2(w, h));
   const s = texture(f.texture, fieldUv);
-  return { dist: s.r.mul(ROAD_FIELD_MAX_DIST), town: s.g };
+  return { dist: s.r.mul(ROAD_FIELD_MAX_DIST), town: s.g, remote: s.b, core: s.a };
 }
