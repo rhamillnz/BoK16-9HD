@@ -25,6 +25,7 @@ import { type RoadMaps, createMixedRoadMaterial } from './mixedRoadMaterial';
 import { highwayRecipes, pathRecipes, villageRecipes } from './roadMixes';
 import { buildRoadField, roadFieldTexture, sampleRoadField } from './roadField';
 import { type VergeQuad, buildVergeGeometry, createVergeMaterial } from './vergeStrips';
+import { buildBankGeometry, createBankMaterial } from './roadBanks';
 import { buildHeightField } from '../world/heightField';
 import type { RoadFieldNode } from './roadFieldNode';
 import { hillTriangles, isHillModel } from './hillMesh';
@@ -480,6 +481,8 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     }
   }
   for (const batch of hillCells.values()) addMesh(batch, hillMaterial, 'hills');
+  // The meadow's own material, reused for the sunken-lane banks so they match the ground around them.
+  let groundMaterial: THREE.Material | undefined;
   for (const [strip, batch] of terrainBatches) {
     const src = zone.terrain[strip];
     if (!src) continue;
@@ -500,6 +503,7 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
             : strip === Terrain.River
               ? createWaterMaterial(map)
               : createTerrainMaterial(map, strip);
+    if (strip === Terrain.Ground) groundMaterial = material;
     addMesh(batch, material, `terrain${strip}`);
   }
   // Verges and ditches beside the cart roads (?pbr=1), drawn before the roads so a road covers a neighbour's verge.
@@ -516,6 +520,16 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
       verges.receiveShadow = true;
       verges.renderOrder = -1;
       group.add(verges);
+      drawCalls++;
+    }
+    // Sunken lanes: low grassy banks beyond the ditch on some country stretches.
+    const banks = buildBankGeometry(roadQuads, heightAt, fadeAt);
+    if (banks) {
+      const mesh = new THREE.Mesh(banks, groundMaterial ?? createBankMaterial(meadowMaps));
+      mesh.name = 'road-banks';
+      mesh.receiveShadow = true;
+      mesh.castShadow = true;
+      group.add(mesh);
       drawCalls++;
     }
   }

@@ -21,6 +21,81 @@ const ACROSS_OFFSETS = [INNER, -0.4, 0.4, 1.2, 1.7, 2.3, 2.9, 3.5, 4.1, OUTER];
 /** Height above the ground: below the road decals, above the grass ground. */
 const LIFT = 0.035;
 
+/** Fans start at the road edge: the strip's part inside the road is covered by the road anyway. */
+const FAN_OFFSETS = ACROSS_OFFSETS.filter((o) => o >= 0);
+/** Angle step of a bend fan (radians), and the smallest gap worth filling. */
+const FAN_STEP = 0.26;
+const FAN_MIN = 0.05;
+
+/** One long edge of a road quad with its outward normal. */
+export interface VergeEdge {
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+  nx: number;
+  nz: number;
+  ditch: boolean;
+}
+
+export interface BendFan {
+  x: number;
+  z: number;
+  /** Angles (radians, atan2(z, x)) the fan sweeps from and to, and the number of steps. */
+  from: number;
+  to: number;
+  steps: number;
+  ditch: boolean;
+}
+
+/**
+ * The wedges to fill outside bends: where two edges from neighbouring quads share a corner and their strips splay
+ * apart, i.e. the bisector of their normals, a little way out, lies beside neither edge. On the inside of a bend the
+ * strips overlap instead, and get no fan.
+ */
+export function bendFans(edges: readonly VergeEdge[]): BendFan[] {
+  const key = (v: THREE.Vector3) => `${Math.round(v.x * 100)}|${Math.round(v.z * 100)}`;
+  const at = new Map<string, VergeEdge[]>();
+  for (const e of edges)
+    for (const v of [e.a, e.b]) {
+      const k = key(v);
+      const list = at.get(k);
+      if (list) list.push(e);
+      else at.set(k, [e]);
+    }
+  const beside = (e: VergeEdge, x: number, z: number) => {
+    const dx = e.b.x - e.a.x,
+      dz = e.b.z - e.a.z;
+    const t = ((x - e.a.x) * dx + (z - e.a.z) * dz) / (dx * dx + dz * dz);
+    return t > 0 && t < 1;
+  };
+  const out: BendFan[] = [];
+  for (const list of at.values()) {
+    if (list.length !== 2) continue;
+    const [e, f] = list as [VergeEdge, VergeEdge];
+    const p = key(e.a) === key(f.a) || key(e.a) === key(f.b) ? e.a : e.b;
+    let from = Math.atan2(e.nz, e.nx);
+    let to = Math.atan2(f.nz, f.nx);
+    let sweep = to - from;
+    while (sweep > Math.PI) sweep -= Math.PI * 2;
+    while (sweep < -Math.PI) sweep += Math.PI * 2;
+    if (Math.abs(sweep) < FAN_MIN || Math.abs(sweep) > Math.PI * 0.75) continue;
+    to = from + sweep;
+    const mid = from + sweep / 2;
+    const qx = p.x + Math.cos(mid) * 2,
+      qz = p.z + Math.sin(mid) * 2;
+    if (beside(e, qx, qz) || beside(f, qx, qz)) continue;
+    if (sweep < 0) [from, to] = [to, from];
+    out.push({
+      x: p.x,
+      z: p.z,
+      from,
+      to,
+      steps: Math.max(1, Math.ceil(Math.abs(sweep) / FAN_STEP)),
+      ditch: e.ditch && f.ditch,
+    });
+  }
+  return out;
+}
+
 export interface VergeQuad {
   /** The road quad's corners, render units. */
   loop: readonly THREE.Vector3[];
@@ -39,6 +114,7 @@ export function buildVergeGeometry(
   const fade: number[] = [];
   const ditches: number[] = [];
   const index: number[] = [];
+  const edges: VergeEdge[] = [];
   for (const { loop, ditch } of quads) {
     if (loop.length !== 4) continue;
     const side = stripAcross(loop);
@@ -58,6 +134,7 @@ export function buildVergeGeometry(
         nx = -nx;
         nz = -nz;
       }
+      edges.push({ a, b, nx, nz, ditch });
       const segs = Math.max(1, Math.ceil(len / ALONG_STEP));
       const base = pos.length / 3;
       const cols = ACROSS_OFFSETS.length;
@@ -83,6 +160,32 @@ export function buildVergeGeometry(
           index.push(i0, i2, i1, i1, i2, i3);
         }
     }
+  }
+  // Outside a bend the two quads' strips splay apart: fill the wedge with a fan around their shared corner.
+  for (const fan of bendFans(edges)) {
+    const cols = FAN_OFFSETS.length;
+    const base = pos.length / 3;
+    for (let k = 0; k <= fan.steps; k++) {
+      const ang = fan.from + ((fan.to - fan.from) * k) / fan.steps;
+      const dx = Math.cos(ang),
+        dz = Math.sin(ang);
+      for (const off of FAN_OFFSETS) {
+        const x = fan.x + dx * off,
+          z = fan.z + dz * off;
+        pos.push(x, heightAt(x, z) + LIFT, z);
+        dist.push(off);
+        fade.push(fadeAt(x, z));
+        ditches.push(fan.ditch ? 1 : 0);
+      }
+    }
+    for (let k = 0; k < fan.steps; k++)
+      for (let j = 0; j + 1 < cols; j++) {
+        const i0 = base + k * cols + j,
+          i1 = i0 + 1,
+          i2 = i0 + cols,
+          i3 = i2 + 1;
+        index.push(i0, i2, i1, i1, i2, i3);
+      }
   }
   if (!index.length) return undefined;
   const g = new THREE.BufferGeometry();

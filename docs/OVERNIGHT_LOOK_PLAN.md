@@ -127,3 +127,9 @@ For each item: before shots → change → after shots → Decision checks → g
   Decision 5-props filed (better / floating / boxy).
 - **4b. Motes, less confetti** (this commit): pollen is now 140 soft round specks (faded from the centre, dimmer),
   leaves 40 long, narrow and darker. Re-check filed as 4-life-2.
+- **6. Sunken lanes and verges** (this commit, "Sunken lanes"): verge gaps on the outside of bends are filled with fans
+  around the shared corner (`bendFans`, outer side only, so decals never double up); low grassy banks rise beyond the
+  ditch on some country stretches (`roadBanks.ts`, a smooth field of position, so they swell and fade along the road;
+  no banks on short junction quads). The banks reuse the meadow's own material, after a first darker bank material
+  read as a bald ridge. Decision 6-lanes filed (natural / artifact).
+  Results in: 5-props boxy yes 0.74, floating yes 0.57; 4-life-2 confetti yes 0.60. All three back on the queue.
