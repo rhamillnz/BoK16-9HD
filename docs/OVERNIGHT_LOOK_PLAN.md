@@ -137,3 +137,9 @@ For each item: before shots → change → after shots → Decision checks → g
   bump (no glow); every prop stands on the lowest ground under its footprint; shrines moved out to 5.4 (they stood in
   the ditch, which read as floating). Pollen is off (confetti twice); 40 tumbling leaves remain. Re-checks filed as
   5-props-2 and 4-life-3.
+- **7. River banks** (this commit, "River banks"): the river's outline (edges used by one river triangle, normals
+  inland) carries a wet mud band (new river_mud maps, glossy at the water, fading 1-3 units into the bank and a
+  little over the water to soften the seam), reed beds (tall narrow tufts in clumps from a slow field, leaning out
+  over the water) and a few stones. Decision 7-river filed (better / artifact).
+  Results in: 5-props-2 all pass (floating no 0.63, boxy no 0.85, better yes 0.82); 6-lanes artifact yes 0.93,
+  natural no 0.65 (banks back on the queue); 4-life-3 confetti yes 0.52 (borderline, back on the queue).

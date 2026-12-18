@@ -26,6 +26,14 @@ import { highwayRecipes, pathRecipes, villageRecipes } from './roadMixes';
 import { buildRoadField, roadFieldTexture, sampleRoadField } from './roadField';
 import { type VergeQuad, buildVergeGeometry, createVergeMaterial } from './vergeStrips';
 import { buildBankGeometry, createBankMaterial } from './roadBanks';
+import {
+  buildRiverBandGeometry,
+  createRiverBandMaterial,
+  reedMatrices,
+  reedTint,
+  riverOutline,
+  shoreSpots,
+} from './riverBanks';
 import { buildHeightField } from '../world/heightField';
 import type { RoadFieldNode } from './roadFieldNode';
 import { hillTriangles, isHillModel } from './hillMesh';
@@ -33,7 +41,8 @@ import { closeOpenSides } from './hillCliffs';
 import { detailHill, type DetailedHill } from './hillDetail';
 import { HILL_FOLIAGE, applyInstanceColors, isPlantModel, styleInstances, treeOverrideName } from './treeStyle';
 import { applyScatterRockMaterial } from './scatterRockMaterial';
-import { DEFAULT_TUFTS, createTuftField } from './ledgeTufts';
+import { DEFAULT_TUFTS, RIM_TUFT, createTuftField, tuftMesh } from './ledgeTufts';
+import { ROAD_STONES } from './roadStones';
 import {
   DEFAULT_SCATTER,
   PBR_ROCK_SCATTER,
@@ -531,6 +540,54 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
       mesh.castShadow = true;
       group.add(mesh);
       drawCalls++;
+    }
+  }
+  // River banks (?pbr=1): a wet band of mud along the shore, reed beds at the water's edge and a few stones.
+  const riverTriangles = terrainBatches.get(Terrain.River)?.positions ?? [];
+  if (meadowMaps && riverTriangles.length) {
+    const heights = buildHeightField(collectTerrainTriangles(zone));
+    const heightAt = (x: number, z: number) => heights.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE;
+    const shore = riverOutline(riverTriangles);
+    const band = buildRiverBandGeometry(shore, heightAt);
+    if (band) {
+      const mesh = new THREE.Mesh(band, createRiverBandMaterial(loadRockMaps('river_mud')));
+      mesh.name = 'river-band';
+      mesh.receiveShadow = true;
+      mesh.renderOrder = -1;
+      group.add(mesh);
+      drawCalls++;
+    }
+    const reedSpots = shoreSpots(shore, 0.45, 0.55, -0.3, 0.8, zone.zone);
+    const reeds = reedMatrices(reedSpots, heightAt);
+    if (reeds.length) {
+      const mesh = tuftMesh(RIM_TUFT, reeds);
+      const tint = new THREE.Color();
+      reedSpots.forEach((s, i) => mesh.setColorAt(i, reedTint(s.r, tint)));
+      mesh.name = 'river-reeds';
+      group.add(mesh);
+      drawCalls++;
+    }
+    const stones = ROAD_STONES.filter((n) => overrides?.models.has(n));
+    if (stones.length) {
+      const byName = new Map<string, THREE.Matrix4[]>();
+      for (const s of shoreSpots(shore, 1.6, 0.25, 0, 1, zone.zone + 7, 5)) {
+        const name = stones[Math.floor(s.r * stones.length)]!;
+        const k = 0.9 + s.r * 0.8;
+        const m = new THREE.Matrix4().compose(
+          new THREE.Vector3(s.x, heightAt(s.x, s.z) - 0.03, s.z),
+          new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), s.r * 40),
+          new THREE.Vector3(k, k, k),
+        );
+        let list = byName.get(name);
+        if (!list) byName.set(name, (list = []));
+        list.push(m);
+      }
+      for (const [name, matrices] of byName)
+        for (const mesh of buildOverrideMeshes(name, overrides!.models.get(name)!, matrices)) {
+          mesh.castShadow = false;
+          group.add(mesh);
+          drawCalls++;
+        }
     }
   }
   for (const [image, batch] of slotBatches) {
