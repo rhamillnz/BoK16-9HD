@@ -159,3 +159,7 @@ For each item: before shots → change → after shots → Decision checks → g
   Decision 9-signs filed (better / artifact). Bridges stay open for a zone that has them.
 - **8b. Grade B default** (this commit): Decision 8-grade picked B (0.79, A 0.11, C 0.10) but found it too dark (yes
   0.90), so B is lightened (AO 1.4, contrast 1.13, vignette 0.22) and made the default. Re-check 8-grade-2 filed.
+- **2c. Streaks redone** (this commit): the faint hairline streaks (2-ledges-streaks: natural no 0.89) become runs of
+  varied width (hairline to broad seepage), darker, slightly glossy (lower roughness), fading out towards the wall's
+  foot. Re-check 2-streaks-3 filed. Results in: 9-signs better yes 0.66, artifact no 0.62; 8-grade-2 better yes 0.79,
+  dark no 0.66.

@@ -133,9 +133,14 @@ function hillCover(maps: HillCoverMaps) {
     .mul(smoothstep(0.15, 0.4, ny))
     .mul(float(1).sub(turfAmt));
   // Damp streaks: plumb-vertical runs down steep faces. Noise of the horizontal position only, so wherever its zero
-  // lines cross a wall they run straight down; a second noise breaks them into runs of different lengths.
+  // lines cross a wall they run straight down. A second slow noise sets each run's width (hairlines to broad
+  // seepage), a third breaks runs into lengths, and they fade out towards the wall's foot where the water soaks away.
   const steep = float(1).sub(smoothstep(0.5, 0.72, ny));
-  const runs = float(1).sub(mx_noise_float(vec3(p.x.mul(0.3), float(0.5), p.z.mul(0.3))).abs());
+  const runs = float(1).sub(mx_noise_float(vec3(p.x.mul(0.22), float(0.5), p.z.mul(0.22))).abs());
+  const width = mx_noise_float(vec3(p.x.mul(0.07), float(3.3), p.z.mul(0.07)))
+    .mul(0.5)
+    .add(0.5);
+  const edge = mix(float(0.93), float(0.7), width);
   const along = smoothstep(
     0.3,
     0.6,
@@ -143,8 +148,8 @@ function hillCover(maps: HillCoverMaps) {
       .mul(0.5)
       .add(0.5),
   );
-  // 1 - |noise| peaks only at the noise's zero crossings: soft-edged runs a unit or so apart.
-  const streak = smoothstep(0.84, 0.98, runs).mul(along).mul(steep).mul(0.85);
+  const drain = smoothstep(0.3, 3, aboveFoot);
+  const streak = smoothstep(edge, edge.add(0.06), runs).mul(along).mul(steep).mul(drain).mul(0.9);
   const cover = turfAmt.add(mossAmt).add(screeAmt).clamp(0, 1);
   const height = turfHeight
     .mul(turfAmt)
@@ -228,7 +233,7 @@ export function createHillMaterial(rock?: RockMaps, cover?: HillCoverMaps): THRE
       turfAmt,
     );
     // Damp runs: darker and a little green-black, like water and algae down the stone.
-    return mix(covered, covered.mul(vec3(0.42, 0.48, 0.4)), streak);
+    return mix(covered, covered.mul(vec3(0.36, 0.42, 0.34)), streak);
   })();
   material.colorNode = albedo;
   // With Tatami rock, its height map adds the fine ledges and cracks on top of the large procedural relief.
@@ -238,7 +243,10 @@ export function createHillMaterial(rock?: RockMaps, cover?: HillCoverMaps): THRE
         .add(triplanar(rock.height).r.mul(HILL_BUMP * ROCK_HEIGHT))
     : relief();
   material.normalNode = bumpedNormal(coverNodes ? mix(rockRelief, coverNodes.height, coverNodes.cover) : rockRelief);
-  if (rock) material.roughnessNode = triplanar(rock.roughness).r;
+  if (rock)
+    material.roughnessNode = coverNodes
+      ? triplanar(rock.roughness).r.mul(float(1).sub(coverNodes.streak.mul(0.45)))
+      : triplanar(rock.roughness).r;
   // The scene's ambient light is weak, so slopes facing away from the sun would go black: fake some bounce light.
   material.emissiveNode = albedo.mul(HILL_BOUNCE);
   return material;
