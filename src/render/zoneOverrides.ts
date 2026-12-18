@@ -9,7 +9,7 @@ import { ROAD_STONES } from './roadStones';
 import { EXTRA_TREES, pbrPlantName } from './treeStyle';
 import { pbrRockRequested } from './pbrRock';
 import { useTreeGenMaterials } from './treeGenMaterial';
-import { isWayStone, useWayStoneMaterials } from './wayStoneMaterial';
+import { useWaySignMaterials, waySignKind } from './waySignMaterial';
 import { neededExtraProps } from './extraProps';
 
 export type { ZoneOverridePlan };
@@ -74,7 +74,8 @@ export async function prepareZoneOverrides(zone: ZoneData, overrides?: AssetOver
           const r = await overrides.resolve(key);
           if (r.fallback) return;
           if (key !== name) useTreeGenMaterials(r.scene);
-          if (pbr && isWayStone(name)) useWayStoneMaterials(r.scene);
+          const sign = pbr ? waySignKind(name) : undefined;
+          if (sign) useWaySignMaterials(r.scene, sign);
           plan.models.set(name, r.scene);
         })
       : []),

@@ -163,3 +163,6 @@ For each item: before shots → change → after shots → Decision checks → g
   varied width (hairline to broad seepage), darker, slightly glossy (lower roughness), fading out towards the wall's
   foot. Re-check 2-streaks-3 filed. Results in: 9-signs better yes 0.66, artifact no 0.62; 8-grade-2 better yes 0.79,
   dark no 0.66.
+- **9b. Wooden signs** (this commit): sign1 and signpost are wooden boards, so they get the old_wood scan instead of
+  rock (the first version matched every sign*); glowing parts (the signpost's lantern) keep their emissive. Checked
+  in the film by pointing sign2 at signpost.glb temporarily (not committed). Decision 9-wood filed.
