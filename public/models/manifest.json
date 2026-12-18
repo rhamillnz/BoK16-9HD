@@ -119,6 +119,19 @@
     "tg_bush1": { "file": "nature/tg/hazel.glb", "scale": 0.4978 },
     "tg_bush3": { "file": "nature/tg/hazel.glb", "scale": 0.7359 },
     "tg_bush2": { "file": "nature/tg/hazel.glb", "scale": 0.5801 },
-    "tg_bush5": { "file": "nature/tg/hazel.glb", "scale": 0.5844 }
+    "tg_bush5": { "file": "nature/tg/hazel.glb", "scale": 0.5844 },
+    "tgf_bracken": { "file": "nature/tg/flora/bracken.glb" },
+    "tgf_ladyfern": { "file": "nature/tg/flora/ladyfern.glb" },
+    "tgf_deerfern": { "file": "nature/tg/flora/deerfern.glb" },
+    "tgf_royalfern": { "file": "nature/tg/flora/royalfern.glb" },
+    "tgf_daisy": { "file": "nature/tg/flora/daisy.glb" },
+    "tgf_poppy": { "file": "nature/tg/flora/poppy.glb" },
+    "tgf_bluebell": { "file": "nature/tg/flora/bluebell.glb" },
+    "tgf_yarrow": { "file": "nature/tg/flora/yarrow.glb" },
+    "tgf_aster": { "file": "nature/tg/flora/aster.glb" },
+    "tgf_reed": { "file": "nature/tg/flora/reed.glb" },
+    "tgf_hairgrass": { "file": "nature/tg/flora/hairgrass.glb" },
+    "tgf_heather": { "file": "nature/tg/flora/heather.glb" },
+    "tgf_gorse": { "file": "nature/tg/flora/gorse.glb" }
   }
 }

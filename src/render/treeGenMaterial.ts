@@ -10,6 +10,7 @@ export const LEAF_GUST = 0.35;
 export const LEAF_GLOW = 0.32;
 
 const converted = new WeakMap<THREE.Material, THREE.Material>();
+const convertedColoured = new WeakMap<THREE.Material, THREE.Material>();
 
 /**
  * The material a TreeGen plant (?pbr=1) is drawn with: its own maps, but no metalness (the exported ORM's blue
@@ -17,9 +18,15 @@ const converted = new WeakMap<THREE.Material, THREE.Material>();
  * under the zone's light. Leaf cards are matte, and (meshes with TreeGen's `_wind` attribute: base-to-tip weight,
  * phase, flexibility) sway in a slow wind whose phase drifts across the world, so neighbouring trees move together.
  */
-export function treeGenMaterial(src: THREE.MeshStandardMaterial, leaves: boolean): THREE.MeshStandardNodeMaterial {
+export function treeGenMaterial(
+  src: THREE.MeshStandardMaterial,
+  leaves: boolean,
+  vertexColors = false,
+): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({
     name: `tg:${src.name}`,
+    // Ground flora (TreeGen's close-up plant meshes) carry their colours per vertex; trees and shrubs do not.
+    vertexColors,
     map: src.map,
     // Leaf cards stay matte and unbumped: holly's glossy roughness map and the cards' normal maps read black
     // from the game camera's height.
@@ -47,17 +54,25 @@ export function treeGenMaterial(src: THREE.MeshStandardMaterial, leaves: boolean
   return m;
 }
 
-/** Swaps every mesh of a loaded TreeGen scene to {@link treeGenMaterial} (shared per source material). */
-export function useTreeGenMaterials(scene: THREE.Object3D): void {
+/**
+ * Swaps every mesh of a loaded TreeGen scene to {@link treeGenMaterial} (shared per source material); `vertexColors`
+ * for the ground flora, whose colours are per vertex.
+ */
+export function useTreeGenMaterials(scene: THREE.Object3D, vertexColors = false): void {
+  const cache = vertexColors ? convertedColoured : converted;
   scene.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
     const leaves = !!mesh.geometry.getAttribute('_wind');
     const swap = (mat: THREE.Material): THREE.Material => {
-      let out = converted.get(mat);
+      let out = cache.get(mat);
       if (!out) {
-        out = treeGenMaterial(mat as THREE.MeshStandardMaterial, leaves);
-        converted.set(mat, out);
+        out = treeGenMaterial(
+          mat as THREE.MeshStandardMaterial,
+          leaves,
+          vertexColors && !!mesh.geometry.getAttribute('color'),
+        );
+        cache.set(mat, out);
       }
       return out;
     };

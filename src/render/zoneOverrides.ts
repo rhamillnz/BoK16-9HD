@@ -4,6 +4,7 @@ import type { ZoneData } from '../world/zone';
 import { overriddenModelNames, slotTextureUrl, type ZoneOverridePlan } from './overrideResolve';
 import { usedSlotImages } from './zoneScene';
 import { isHillModel } from './hillMesh';
+import { FLORA } from './flora';
 import { SCATTER_MODELS } from './scatter';
 import { ROAD_STONES } from './roadStones';
 import { EXTRA_TREES, pbrPlantName } from './treeStyle';
@@ -56,6 +57,9 @@ export async function prepareZoneOverrides(zone: ZoneData, overrides?: AssetOver
   const has = (n: string) => overrides?.has(n) ?? false;
   const extraNames = overrides && hasTrees && !pbr ? EXTRA_TREES.filter((n) => overrides.has(n)) : [];
   const decorNames = overrides ? neededExtraProps(zone.items, zone.table, (n) => overrides.has(n), zone.zone) : [];
+  // TreeGen ground flora (floraField.ts) for outdoor zones in the new look.
+  const floraNames =
+    overrides && pbr && (hasHills || hasTrees) ? FLORA.map((f) => f.model).filter((n) => overrides.has(n)) : [];
 
   const loader = new THREE.TextureLoader();
   await Promise.all([
@@ -69,7 +73,7 @@ export async function prepareZoneOverrides(zone: ZoneData, overrides?: AssetOver
         })
       : []),
     ...(overrides
-      ? [...new Set([...usedNames, ...extraNames, ...decorNames])].map(async (name) => {
+      ? [...new Set([...usedNames, ...extraNames, ...decorNames, ...floraNames])].map(async (name) => {
           const key = pbr ? pbrPlantName(name, has) : name;
           const r = await overrides.resolve(key);
           if (r.fallback) return;

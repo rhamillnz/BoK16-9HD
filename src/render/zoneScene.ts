@@ -25,14 +25,7 @@ import { type RoadMaps, createMixedRoadMaterial } from './mixedRoadMaterial';
 import { highwayRecipes, pathRecipes, villageRecipes } from './roadMixes';
 import { buildRoadField, roadFieldTexture, sampleRoadField } from './roadField';
 import { type VergeQuad, buildVergeGeometry, createVergeMaterial } from './vergeStrips';
-import {
-  buildRiverBandGeometry,
-  createRiverBandMaterial,
-  reedMatrices,
-  reedTint,
-  riverOutline,
-  shoreSpots,
-} from './riverBanks';
+import { buildRiverBandGeometry, createRiverBandMaterial, riverOutline, shoreSpots } from './riverBanks';
 import { buildHeightField } from '../world/heightField';
 import type { RoadFieldNode } from './roadFieldNode';
 import { hillTriangles, isHillModel } from './hillMesh';
@@ -40,7 +33,9 @@ import { closeOpenSides } from './hillCliffs';
 import { detailHill, type DetailedHill } from './hillDetail';
 import { HILL_FOLIAGE, applyInstanceColors, isPlantModel, styleInstances, treeOverrideName } from './treeStyle';
 import { applyScatterRockMaterial } from './scatterRockMaterial';
-import { DEFAULT_TUFTS, RIM_TUFT, createTuftField, tuftMesh } from './ledgeTufts';
+import { DEFAULT_TUFTS, createTuftField } from './ledgeTufts';
+import { DEFAULT_FLORA, FLORA, quadSides } from './flora';
+import { type FloraLods, createFloraField, floraLods } from './floraField';
 import { ROAD_STONES } from './roadStones';
 import {
   DEFAULT_SCATTER,
@@ -543,16 +538,6 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
       group.add(mesh);
       drawCalls++;
     }
-    const reedSpots = shoreSpots(shore, 0.45, 0.55, -0.3, 0.8, zone.zone);
-    const reeds = reedMatrices(reedSpots, heightAt);
-    if (reeds.length) {
-      const mesh = tuftMesh(RIM_TUFT, reeds);
-      const tint = new THREE.Color();
-      reedSpots.forEach((s, i) => mesh.setColorAt(i, reedTint(s.r, tint)));
-      mesh.name = 'river-reeds';
-      group.add(mesh);
-      drawCalls++;
-    }
     const stones = ROAD_STONES.filter((n) => overrides?.models.has(n));
     if (stones.length) {
       const byName = new Map<string, THREE.Matrix4[]>();
@@ -652,6 +637,42 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   // Grass tufts on cliff ledges and tops, and hanging over the rims (?pbr=1), streamed around the view.
   if (pbr && hillPositions.length) {
     group.add(createTuftField(new Float32Array(hillPositions), { ...DEFAULT_TUFTS, seed: zone.zone }));
+    drawCalls += 2;
+  }
+
+  // TreeGen ground flora (the new look): ferns, heather, wildflowers, reeds and grass clumps on the meadow, the ledges
+  // and tops, the verges and the river bank, streamed around the view.
+  const floraModels = new Map<string, FloraLods>();
+  for (const f of FLORA) {
+    const scene = overrides?.models.get(f.model);
+    if (scene) floraModels.set(f.model, floraLods(scene, !f.shrub));
+  }
+  if (pbr && floraModels.size) {
+    const heights = buildHeightField(collectTerrainTriangles(zone));
+    const heightAt = (x: number, z: number) => heights.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE;
+    const field = roadField?.field;
+    const ground = terrainBatches.get(Terrain.Ground)?.positions ?? [];
+    const river = terrainBatches.get(Terrain.River)?.positions ?? [];
+    group.add(
+      createFloraField(
+        {
+          meadow: ground.length ? new Float32Array(ground) : undefined,
+          hills: hillPositions.length ? new Float32Array(hillPositions) : undefined,
+          verges: roadQuads.flatMap((q) => quadSides(q.loop)),
+          shore: riverOutline(river),
+          heightAt,
+          // Not in town centres or on the roads themselves.
+          skip: field
+            ? (x, z) => {
+                const s = sampleRoadField(field, x, z);
+                return s.core > 0.35 || s.dist < 1.2;
+              }
+            : undefined,
+        },
+        floraModels,
+        { ...DEFAULT_FLORA, seed: zone.zone },
+      ),
+    );
     drawCalls += 2;
   }
 

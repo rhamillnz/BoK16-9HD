@@ -85,8 +85,8 @@ export const ROCK_SINK = 0.8;
  * kit ground cover.
  */
 export const PBR_ROCK_SCATTER: Partial<Omit<ScatterOptions, 'seed'>> = {
-  // Turf and ledge tufts cover the tops, so the loud kit ground cover (flowers, ferns) is only an accent.
-  coverDensity: 0.03,
+  // Turf, ledge tufts and the TreeGen flora (floraField.ts) cover the tops: no kit ground cover (flowers, ferns).
+  coverDensity: 0,
   outcropChance: 0.18,
   rockSquash: [0.72, 1.2],
   rockClusterChance: 0.45,
