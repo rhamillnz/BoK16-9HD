@@ -26,7 +26,7 @@ import { WIND_DIR, gustNode } from './windField';
  * view's ground point each frame.
  */
 export const POLLEN = 0;
-export const LEAVES = 40;
+export const LEAVES = 24;
 /** Side of the box the motes live in (world units). */
 export const MOTE_BOX = 34;
 /** Height leaves fall from, above the ground at the view's focus. */

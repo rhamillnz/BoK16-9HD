@@ -143,3 +143,7 @@ For each item: before shots → change → after shots → Decision checks → g
   over the water) and a few stones. Decision 7-river filed (better / artifact).
   Results in: 5-props-2 all pass (floating no 0.63, boxy no 0.85, better yes 0.82); 6-lanes artifact yes 0.93,
   natural no 0.65 (banks back on the queue); 4-life-3 confetti yes 0.52 (borderline, back on the queue).
+- **6b. Banks removed, fewer leaves** (this commit): the sunken-lane banks failed both checks (artifact yes 0.93,
+  natural no 0.65), so they are gone; the bend fans stay (a small effect: the verge gaps were mostly narrow).
+  Raised banks remain an open idea; they would need grass on top and collision. Falling leaves cut to 24.
+  Re-checks filed as 6-lanes-2 and 4-life-4.
