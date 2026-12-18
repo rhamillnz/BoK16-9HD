@@ -177,3 +177,7 @@ For each item: before shots → change → after shots → Decision checks → g
 - **10b. Crater rework** (this commit): 10-crater said better no 0.79 (artifact no 0.77): it read as a firework. Now
   a dark scorch under the cracks that outlasts the glow, fewer and more irregular branching cracks, 8 units across,
   normal blending. Re-check 10-crater-2 filed.
+- **Wrap-up** (this commit): 10-crater-2 better no 0.63 (up from 0.79), artifact no 0.88; the crater stays an
+  unhooked test module (the TSL port itself works). Open for the morning: the crater's look (bigger blow, debris,
+  a camera-facing flash), raised sunken-lane banks done properly (grass on top, collision), bridges for a zone that
+  has them, the item-2 streaks at a coin flip, and the river code building a second height field (load time only).
