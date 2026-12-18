@@ -439,7 +439,10 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, side: THREE.DoubleSide }),
     'flat',
   );
-  const hillMaterial = createHillMaterial(pbrRockRequested() ? loadRockMaps() : undefined);
+  const pbr = pbrRockRequested();
+  const hillMaterial = createHillMaterial(pbr ? loadRockMaps('cliff_rock') : undefined);
+  const meadowMaps = pbr ? loadRockMaps('meadow_ground') : undefined;
+  const dirtMaps = pbr ? loadRockMaps('dirt_road') : undefined;
   for (const batch of hillCells.values()) addMesh(batch, hillMaterial, 'hills');
   for (const [strip, batch] of terrainBatches) {
     const src = zone.terrain[strip];
@@ -449,11 +452,11 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     map.magFilter = THREE.LinearFilter;
     const material =
       strip === Terrain.Road
-        ? createRoadMaterial(map, ROAD_STYLE)
+        ? createRoadMaterial(map, ROAD_STYLE, dirtMaps)
         : strip === Terrain.Path
-          ? createRoadMaterial(map, PATH_STYLE)
+          ? createRoadMaterial(map, PATH_STYLE, dirtMaps)
           : strip === Terrain.Ground
-            ? createGrassGroundMaterial(map)
+            ? createGrassGroundMaterial(map, meadowMaps)
             : strip === Terrain.River
               ? createWaterMaterial(map)
               : createTerrainMaterial(map, strip);

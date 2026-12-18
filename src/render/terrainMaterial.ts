@@ -14,6 +14,7 @@ import {
   vec3,
 } from 'three/tsl';
 import { bumpedNormal } from './bump';
+import { type PbrMaps, colourDetail, groundSample } from './pbrRock';
 
 /** Noise scales in world units (1 unit = 100 game units): macro hides tiling, patches add colour drift. */
 export const TERRAIN_MACRO_SCALE = 0.035;
@@ -66,7 +67,12 @@ const FLOWER_YELLOW = vec3(0.65, 0.5, 0.08);
  * procedural and smooth: patches of dry and lush grass, a fine blade-like grain, scattered
  * flowers and a bumpy surface, all in world space so nothing swims or repeats.
  */
-export function createGrassGroundMaterial(map: THREE.Texture): THREE.MeshStandardNodeMaterial {
+/** World units covered by one repeat of the Tatami meadow texture (its blades are a few cm long). */
+export const GRASS_TILE = 4;
+/** Bump height (render units) of the meadow height map. */
+const GRASS_HEIGHT = 0.04;
+
+export function createGrassGroundMaterial(map: THREE.Texture, meadow?: PbrMaps): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
   const p = positionWorld.xz;
   // Blade grain: noise stretched a little along a slowly turning direction, fine and coarse.
@@ -76,6 +82,10 @@ export function createGrassGroundMaterial(map: THREE.Texture): THREE.MeshStandar
   const blades = mx_noise_float(vec2(along.x.mul(4.0), along.y.mul(1.2)))
     .mul(0.6)
     .add(mx_noise_float(p.mul(2.2).add(9.9)).mul(0.4));
+  // Optional Tatami meadow (?pbr=1): real blades, clover and soil instead of the noise grain.
+  const layers = smoothstep(0.3, 0.7, mx_noise_float(p.mul(0.045).add(2.1)).mul(0.5).add(0.5));
+  const meadowColour = meadow ? groundSample(meadow.basecolor, GRASS_TILE, layers) : null;
+  const meadowAo = meadow ? groundSample(meadow.ao, GRASS_TILE, layers).r : null;
 
   material.colorNode = Fn(() => {
     const base = texture(map, uv()).level(float(8)).rgb;
@@ -89,7 +99,10 @@ export function createGrassGroundMaterial(map: THREE.Texture): THREE.MeshStandar
     let grass = base.mul(1.45);
     grass = mix(grass, DRY_GRASS, dry.mul(0.7));
     grass = mix(grass, LUSH_GRASS, lush.mul(0.45));
-    grass = grass.mul(float(0.9).add(blades.mul(0.2)));
+    grass =
+      meadow && meadowColour && meadowAo
+        ? grass.mul(mix(vec3(1), colourDetail(meadow.basecolor, meadowColour), 0.85)).mul(meadowAo.mul(0.4).add(0.6))
+        : grass.mul(float(0.9).add(blades.mul(0.2)));
     // Flowers: rare specks in clusters, white daisies and yellow buttercups.
     const cluster = smoothstep(0.55, 0.8, mx_noise_float(p.mul(0.25).add(17.0)).mul(0.5).add(0.5));
     const speck = smoothstep(0.8, 0.88, mx_noise_float(p.mul(6.0).add(2.7)).mul(0.5).add(0.5)).mul(cluster);
@@ -100,6 +113,11 @@ export function createGrassGroundMaterial(map: THREE.Texture): THREE.MeshStandar
     return grass.mul(float(1).sub(smoothstep(SLOPE_START, SLOPE_END, slope).mul(SLOPE_DARKEN)));
   })();
   // Gentle lumps only: bumping the fine grain flickers pixel to pixel (screen-space derivatives).
-  material.normalNode = bumpedNormal(mx_noise_float(p.mul(0.6)).mul(0.12));
+  // The meadow height map is mipmapped, so unlike fine noise it fades out smoothly with distance.
+  const lumps = mx_noise_float(p.mul(0.6)).mul(0.12);
+  material.normalNode = bumpedNormal(
+    meadow ? lumps.add(groundSample(meadow.height, GRASS_TILE, layers).r.mul(GRASS_HEIGHT)) : lumps,
+  );
+  if (meadow) material.roughnessNode = groundSample(meadow.roughness, GRASS_TILE, layers).r.mul(0.3).add(0.7);
   return material;
 }
