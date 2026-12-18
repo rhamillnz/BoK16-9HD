@@ -80,8 +80,13 @@ export interface ScatterOptions {
  */
 export const ROCK_SINK = 0.8;
 
-/** The ?pbr=1 look: more size and shape variety, flat slabs, and small stones clustered around the big ones. */
+/**
+ * The ?pbr=1 look: more size and shape variety, flat slabs, and small stones clustered around the big ones; little
+ * kit ground cover.
+ */
 export const PBR_ROCK_SCATTER: Partial<Omit<ScatterOptions, 'seed'>> = {
+  // Turf and ledge tufts cover the tops, so the loud kit ground cover (flowers, ferns) is only an accent.
+  coverDensity: 0.03,
   outcropChance: 0.18,
   rockSquash: [0.72, 1.2],
   rockClusterChance: 0.45,
@@ -218,6 +223,33 @@ interface Reservoir {
 const reservoir = (cap: number): Reservoir => ({ cap, seen: 0, items: [] });
 
 /**
+ * Each hill's foot: the lowest vertex per ground cell of side `cell`, looked up over the cell and its 8 neighbours.
+ * Returns (x, z, y) -> the foot height there, never above y. Triangles as in scatterOnTriangles.
+ */
+export function footGrid(triangles: ArrayLike<number>, cell: number): (x: number, z: number, y: number) => number {
+  const low = new Map<string, number>();
+  const count = Math.floor(triangles.length / 9) * 3;
+  for (let v = 0; v < count; v++) {
+    const i = v * 3;
+    const key = `${Math.floor(triangles[i]! / cell)},${Math.floor(triangles[i + 2]! / cell)}`;
+    const y = low.get(key);
+    if (y === undefined || triangles[i + 1]! < y) low.set(key, triangles[i + 1]!);
+  }
+  return (x: number, z: number, y: number): number => {
+    let m = y;
+    const cx = Math.floor(x / cell);
+    const cz = Math.floor(z / cell);
+    for (let i = cx - 1; i <= cx + 1; i++) {
+      for (let j = cz - 1; j <= cz + 1; j++) {
+        const f = low.get(`${i},${j}`);
+        if (f !== undefined && f < m) m = f;
+      }
+    }
+    return m;
+  };
+}
+
+/**
  * Scatter decor over counter-clockwise triangles (render space, 9 numbers each): clumped ground cover and shrubs on
  * gentle ground, small pines on big flat tops, boulders on steep ground and scree at the foot of cliffs. Placement
  * depends only on the triangles and the seed. `available` limits the result to models that actually loaded.
@@ -249,34 +281,11 @@ export function scatterOnTriangles(
   // flat-top area per cell and height band. Scree wants the foot right under the wall (fine grid); a pine top may
   // be a few tens of units from its hill's lowest vertex (coarse grid).
   const triangleCount = Math.floor(triangles.length / 9);
-  const footGrid = (cell: number) => {
-    const low = new Map<string, number>();
-    for (let t = 0; t < triangleCount; t++) {
-      for (let k = 0; k < 3; k++) {
-        const i = t * 9 + k * 3;
-        const key = `${Math.floor(triangles[i]! / cell)},${Math.floor(triangles[i + 2]! / cell)}`;
-        const v = low.get(key);
-        if (v === undefined || triangles[i + 1]! < v) low.set(key, triangles[i + 1]!);
-      }
-    }
-    return (x: number, z: number, y: number): number => {
-      let m = y;
-      const cx = Math.floor(x / cell);
-      const cz = Math.floor(z / cell);
-      for (let i = cx - 1; i <= cx + 1; i++) {
-        for (let j = cz - 1; j <= cz + 1; j++) {
-          const f = low.get(`${i},${j}`);
-          if (f !== undefined && f < m) m = f;
-        }
-      }
-      return m;
-    };
-  };
   const CELL = 32;
   const cellKey = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
   const flatArea = new Map<string, number>();
-  const nearFoot = footGrid(8);
-  const cellFoot = footGrid(CELL);
+  const nearFoot = footGrid(triangles, 8);
+  const cellFoot = footGrid(triangles, CELL);
   const triangleAt = (t: number) => {
     const i = t * 9;
     a.set(triangles[i]!, triangles[i + 1]!, triangles[i + 2]!);

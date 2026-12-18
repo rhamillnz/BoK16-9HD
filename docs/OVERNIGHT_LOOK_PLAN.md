@@ -89,3 +89,14 @@ For each item: before shots → change → after shots → Decision checks → g
 
 ## Log (Opus appends one line per item: commit, what changed, Decision result)
 
+
+- **1. Boulders** (637e6fb): cliff_rock triplanar at half tile, regional tint and strata shared with the hills, soil in
+  crevices, moss cushions from a new Tatami `cliff_moss` map, damp soiled contact band; flatter slabs, more outcrops and
+  broken-off stone clusters (?pbr=1 placement only). Decision: brightness B 0.39 (C 0.32, A 0.29); plastic no 0.89,
+  floating no 0.83. Night texture batch (8 Tatami sets) made in one ComfyUI run; ComfyUI stopped, Basalt left off.
+- **2. Cliff ledges and tops** (this commit, "Cliff ledges and tops"): hill shader (?pbr=1) lays Tatami turf on tops and
+  ledges, moss rings and moderate slopes, scree at the foot (new per-vertex `aboveFoot`), plumb damp streaks on steep
+  faces; masks use the geometric normal. Grass tufts stream around the view focus (`ledgeTufts.ts`): clumps on ledges
+  in patches and longer tufts hanging over level rims. Kit flowers and ferns cut to an accent. Decision: tiles no 0.61,
+  stripe no 0.72, floating no 0.79, lawn no 0.89; streaks "natural?" no 0.86, so streaks were redone (straight, soft);
+  re-check filed as 2-ledges-streaks.

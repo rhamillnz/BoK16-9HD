@@ -32,6 +32,7 @@ import { closeOpenSides } from './hillCliffs';
 import { detailHill, type DetailedHill } from './hillDetail';
 import { HILL_FOLIAGE, applyInstanceColors, isPlantModel, styleInstances, treeOverrideName } from './treeStyle';
 import { applyScatterRockMaterial } from './scatterRockMaterial';
+import { DEFAULT_TUFTS, createTuftField } from './ledgeTufts';
 import {
   DEFAULT_SCATTER,
   PBR_ROCK_SCATTER,
@@ -40,6 +41,7 @@ import {
   SCATTER_PINES,
   SCATTER_ROCKS,
   chunkPlacements,
+  footGrid,
   scatterCullDistance,
   scatterOnTriangles,
 } from './scatter';
@@ -134,6 +136,8 @@ class Batch {
   across: number[] = [];
   /** Road and path strips: unit direction along the strip (x, z), [0, 0] when unknown. */
   dirs: number[] = [];
+  /** Hills (?pbr=1): height of each vertex above its hill's foot. */
+  aboveFoot: number[] = [];
 
   geometry(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
@@ -143,6 +147,7 @@ class Batch {
     if (this.uvs.length) g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2));
     if (this.across.length) g.setAttribute('roadAcross', new THREE.Float32BufferAttribute(this.across, 1));
     if (this.dirs.length) g.setAttribute('roadDir', new THREE.Float32BufferAttribute(this.dirs, 2));
+    if (this.aboveFoot.length) g.setAttribute('aboveFoot', new THREE.Float32BufferAttribute(this.aboveFoot, 1));
     g.computeBoundingSphere();
     return g;
   }
@@ -447,7 +452,12 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   );
   const pbr = pbrRockRequested();
   const cliffMaps = pbr ? loadRockMaps('cliff_rock') : undefined;
-  const hillMaterial = createHillMaterial(cliffMaps);
+  const hillMaterial = createHillMaterial(
+    cliffMaps,
+    cliffMaps
+      ? { turf: loadRockMaps('ledge_turf'), moss: loadRockMaps('cliff_moss'), scree: loadRockMaps('scree') }
+      : undefined,
+  );
   const boulderMaps = cliffMaps ? { rock: cliffMaps, moss: loadRockMaps('cliff_moss') } : undefined;
   const meadowMaps = pbr ? loadRockMaps('meadow_ground') : undefined;
   const dirtMaps = pbr ? loadRockMaps('dirt_road') : undefined;
@@ -458,6 +468,17 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   // Where the cart roads and towns are, for paving near towns and for verges and ditches (?pbr=1).
   const roadField = pbr ? bakeRoadField(zone, terrainBatches.get(Terrain.Road)?.positions ?? []) : undefined;
   group.userData.roadField = roadField?.field;
+  if (pbr) {
+    // Height above each hill's foot (fine grid, so the foot is the one right under the wall) for the scree band.
+    const all = [...hillCells.values()].flatMap((b) => b.positions);
+    const foot = footGrid(all, 8);
+    for (const b of hillCells.values()) {
+      for (let i = 0; i < b.positions.length; i += 3) {
+        const [x, y, z] = [b.positions[i]!, b.positions[i + 1]!, b.positions[i + 2]!];
+        b.aboveFoot.push(y - foot(x, z, y));
+      }
+    }
+  }
   for (const batch of hillCells.values()) addMesh(batch, hillMaterial, 'hills');
   for (const [strip, batch] of terrainBatches) {
     const src = zone.terrain[strip];
@@ -569,6 +590,12 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
         drawCalls++;
       }
     }
+  }
+
+  // Grass tufts on cliff ledges and tops, and hanging over the rims (?pbr=1), streamed around the view.
+  if (pbr && hillPositions.length) {
+    group.add(createTuftField(new Float32Array(hillPositions), { ...DEFAULT_TUFTS, seed: zone.zone }));
+    drawCalls += 2;
   }
 
   // Terrain pieces (entity flags without EF_2D_OBJECT) are floor, not obstacles.

@@ -2,9 +2,11 @@ import * as THREE from 'three/webgpu';
 import {
   Fn,
   abs,
+  attribute,
   float,
   mix,
   mx_noise_float,
+  normalGeometry,
   normalWorld,
   positionWorld,
   pow,
@@ -14,7 +16,7 @@ import {
   vertexColor,
 } from 'three/tsl';
 import { bumpedNormal } from './bump';
-import { type RockMaps, triplanar } from './pbrRock';
+import { type RockMaps, groundSample, triplanar } from './pbrRock';
 import { SLOPE_START, TERRAIN_MACRO_SCALE, TERRAIN_PATCH_SCALE } from './terrainMaterial';
 
 /** Rock colours (linear): dark weathered stone, lighter grey-brown faces, and pale lichen. */
@@ -84,15 +86,85 @@ export function rockRegion() {
   return { bands, region2, rockTint };
 }
 
+/** ?pbr=1 ground cover maps for the hills: ledge turf, cliff moss and scree. */
+export interface HillCoverMaps {
+  turf: RockMaps;
+  moss: RockMaps;
+  scree: RockMaps;
+}
+
+/** World units per repeat of the turf, moss and scree maps. */
+const TURF_TILE = 5;
+const MOSS_TILE = 4;
+const SCREE_TILE = 6;
+/** Height above the hill's foot (vertex attribute `aboveFoot`) up to which scree lies, in render units. */
+export const SCREE_HEIGHT = 1.6;
+
+/**
+ * Masks and colours for the ?pbr=1 hill cover. Turf holds on upward faces (normal.y from ~0.75) in big patches whose
+ * edges follow the moss texture's clumps; moss rings the turf and creeps over moderate slopes; scree fills the foot
+ * of the walls; damp streaks run down steep faces in vertical runs that come and go.
+ */
+function hillCover(maps: HillCoverMaps) {
+  const p = positionWorld;
+  // The mesh's own normal (hills are built in world space): the bumped normalWorld would speckle the masks.
+  const ny = normalGeometry.y;
+  const aboveFoot = attribute<'float'>('aboveFoot', 'float');
+  const turf = groundSample(maps.turf.basecolor, TURF_TILE, float(0.5)).rgb;
+  const turfHeight = groundSample(maps.turf.height, TURF_TILE, float(0.5)).r;
+  const moss = triplanar(maps.moss.basecolor, MOSS_TILE).rgb.mul(0.85);
+  const mossHeight = triplanar(maps.moss.height, MOSS_TILE).r;
+  const scree = triplanar(maps.scree.basecolor, SCREE_TILE).rgb;
+  const screeHeight = triplanar(maps.scree.height, SCREE_TILE).r;
+  // Big patches (bare rock shows through between them) and a finer break-up of the edges.
+  const big = mx_noise_float(p.xz.mul(0.045).add(vec2(3.1, 7.7)))
+    .mul(0.5)
+    .add(0.5);
+  const fine = mx_noise_float(p.mul(0.6).add(1.7)).mul(0.5).add(0.5);
+  const clumps = mossHeight.sub(0.5).mul(0.5);
+  const up = smoothstep(0.8, 0.93, ny);
+  const turfAmt = smoothstep(0.5, 0.58, up.mul(0.55).add(big.mul(0.5)).add(fine.mul(0.15)).add(clumps).sub(0.22));
+  const moderate = smoothstep(0.5, 0.8, ny);
+  const mossAmt = smoothstep(0.55, 0.65, moderate.mul(0.5).add(big.mul(0.35)).add(fine.mul(0.25)).add(clumps).sub(0.08))
+    .mul(float(1).sub(turfAmt))
+    .mul(0.9);
+  const screeAmt = float(1)
+    .sub(smoothstep(SCREE_HEIGHT * 0.5, SCREE_HEIGHT, aboveFoot.add(fine.sub(0.5).mul(0.8))))
+    .mul(smoothstep(0.15, 0.4, ny))
+    .mul(float(1).sub(turfAmt));
+  // Damp streaks: plumb-vertical runs down steep faces. Noise of the horizontal position only, so wherever its zero
+  // lines cross a wall they run straight down; a second noise breaks them into runs of different lengths.
+  const steep = float(1).sub(smoothstep(0.5, 0.72, ny));
+  const runs = float(1).sub(mx_noise_float(vec3(p.x.mul(0.3), float(0.5), p.z.mul(0.3))).abs());
+  const along = smoothstep(
+    0.3,
+    0.6,
+    mx_noise_float(vec3(p.x.mul(0.25), p.y.mul(0.05), p.z.mul(0.25)).add(9.1))
+      .mul(0.5)
+      .add(0.5),
+  );
+  // 1 - |noise| peaks only at the noise's zero crossings: soft-edged runs a unit or so apart.
+  const streak = smoothstep(0.84, 0.98, runs).mul(along).mul(steep).mul(0.85);
+  const cover = turfAmt.add(mossAmt).add(screeAmt).clamp(0, 1);
+  const height = turfHeight
+    .mul(turfAmt)
+    .add(mossHeight.mul(mossAmt))
+    .add(screeHeight.mul(screeAmt))
+    .div(cover.max(0.001))
+    .mul(HILL_BUMP * 0.8);
+  return { turf, moss, scree, turfAmt, mossAmt, screeAmt, streak, cover, height };
+}
+
 /**
  * Rocky hills: bare, banded stone everywhere, with grass (the original palette colour, so the
  * landscape keeps its look from a distance) surviving only on gentle, low ground and in hollows.
  */
-export function createHillMaterial(rock?: RockMaps): THREE.MeshStandardNodeMaterial {
+export function createHillMaterial(rock?: RockMaps, cover?: HillCoverMaps): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
   // Optional Tatami rock (?pbr=1): texture colour, relief, roughness and occlusion replace the procedural stone.
   const rockColour = rock ? triplanar(rock.basecolor).rgb : null;
   const rockAo = rock ? triplanar(rock.ao).r : null;
+  const coverNodes = cover ? hillCover(cover) : null;
   const albedo = Fn(() => {
     const p = positionWorld.xz;
     const base = vertexColor().rgb;
@@ -145,17 +217,27 @@ export function createHillMaterial(rock?: RockMaps): THREE.MeshStandardNodeMater
     ).mul(moderate);
     const plantColour = mix(SCRUB, MOSS, smoothstep(0.35, 0.65, region2.add(mx_noise_float(p.mul(0.03)).mul(0.25))));
     const ground = mix(lit, plantColour.mul(float(0.85).add(patch.mul(0.3))), plants.mul(0.85));
-    return mix(ground, rock, rockAmt.mul(float(1).sub(plants.mul(0.7))));
+    const bare = mix(ground, rock, rockAmt.mul(float(1).sub(plants.mul(0.7))));
+    if (!coverNodes) return bare;
+    // ?pbr=1: turf and moss over the ledges and tops, scree at the foot, damp streaks down the walls.
+    const { turf, moss, scree, turfAmt, mossAmt, screeAmt, streak } = coverNodes;
+    const turfColour = turf.mul(pow(lit, vec3(0.6)).mul(2.2)).mul(float(0.9).add(patch.mul(0.2)));
+    const covered = mix(
+      mix(mix(bare, scree.mul(mix(vec3(1), rockTint, 0.4)), screeAmt), moss, mossAmt),
+      turfColour,
+      turfAmt,
+    );
+    // Damp runs: darker and a little green-black, like water and algae down the stone.
+    return mix(covered, covered.mul(vec3(0.42, 0.48, 0.4)), streak);
   })();
   material.colorNode = albedo;
   // With Tatami rock, its height map adds the fine ledges and cracks on top of the large procedural relief.
-  material.normalNode = bumpedNormal(
-    rock
-      ? relief()
-          .mul(0.6)
-          .add(triplanar(rock.height).r.mul(HILL_BUMP * ROCK_HEIGHT))
-      : relief(),
-  );
+  const rockRelief = rock
+    ? relief()
+        .mul(0.6)
+        .add(triplanar(rock.height).r.mul(HILL_BUMP * ROCK_HEIGHT))
+    : relief();
+  material.normalNode = bumpedNormal(coverNodes ? mix(rockRelief, coverNodes.height, coverNodes.cover) : rockRelief);
   if (rock) material.roughnessNode = triplanar(rock.roughness).r;
   // The scene's ambient light is weak, so slopes facing away from the sun would go black: fake some bounce light.
   material.emissiveNode = albedo.mul(HILL_BOUNCE);
