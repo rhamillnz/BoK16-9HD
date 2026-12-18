@@ -35,6 +35,8 @@ export interface FilmApi {
   /** Draw film time t as `samples` instants spread over `shutter` frames, averaged onto the #out canvas. */
   renderBlurred(t: number, samples: number, shutter: number): void;
   route: { lengthWorld: number; first: string; town: number };
+  /** Test still from an iso-style orbit camera (see the implementation). */
+  isoView(t: number, spot: 'party' | 'start', pitchDeg: number, distance: number, fovDeg: number, lift?: number): void;
 }
 
 const FILM_LENGTH = 70;
@@ -288,12 +290,15 @@ const minutesAt = (t: number) => lerp(CLOCK_START, CLOCK_END, t / FILM_LENGTH);
 const nodeFrame = (renderer as unknown as { _nodes: { nodeFrame: { time: number; lastTime?: number } } })._nodes
   .nodeFrame;
 
+/** Fixed camera for test stills (isoView); null follows the film's rail. */
+let poseOverride: { pos: THREE.Vector3; look: THREE.Vector3; fov: number } | null = null;
+
 function render(t: number): void {
   window.__filmClock.live = true;
   window.__filmClock.t = t;
   nodeFrame.time = t;
   nodeFrame.lastTime = t * 1000; // the frame's delta is then 0, so TSL time reads exactly t
-  const { pos, look, fov } = poseAt(t);
+  const { pos, look, fov } = poseOverride ?? poseAt(t);
   camera.position.copy(pos);
   camera.lookAt(look);
   if (camera.fov !== fov) {
@@ -336,6 +341,26 @@ window.__film = {
   fps: FPS,
   render,
   renderBlurred,
+  // Test stills from an ISOBaK-style orbit camera (src/iso/cameraRig.ts there): looks at the party, or at the
+  // ground under the film's first camera position, from `distance` away at `pitchDeg` below the horizontal.
+  isoView(t: number, spot: 'party' | 'start', pitchDeg: number, distance: number, fovDeg: number, lift = 0) {
+    const at = spot === 'party' ? partyAt : poseAt(0).pos;
+    const target = new THREE.Vector3(at.x, groundAt(at.x, at.z) + lift, at.z);
+    const pitch = (pitchDeg * Math.PI) / 180;
+    const az = Math.PI / 4;
+    const pos = target
+      .clone()
+      .add(
+        new THREE.Vector3(
+          Math.sin(az) * Math.cos(pitch) * distance,
+          Math.sin(pitch) * distance,
+          Math.cos(az) * Math.cos(pitch) * distance,
+        ),
+      );
+    poseOverride = { pos, look: target, fov: fovDeg };
+    render(t);
+    poseOverride = null;
+  },
   route: { lengthWorld: L, first: route.first.name, town: route.town.length },
   // Survey aid: hills near the rail, as [film time, side (+ right), distance from the rail, model].
   hills: (() => {
