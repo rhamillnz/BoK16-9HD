@@ -153,3 +153,7 @@ For each item: before shots → change → after shots → Decision checks → g
   0.86); 6-lanes-2 pass (artifact no 0.93); 4-life-4 confetti yes 0.69 again, so the motes go off next.
 - **4d. Motes opt-in** (this commit): after a third confetti verdict (4-life-4 yes 0.69), drift motes are off unless
   `?motes=1`; the grass gusts from item 4 stay.
+- **9. Way stones** (this commit): zone 1 has no bridges; its signposts are the kit's sign2/3/4 stone markers. Under
+  pbr they keep their carved map with a weathered cliff_rock scan over it (colour detail, roughness, fine bump in
+  world space), lifted out of the near-black they rendered as. Dressed stone was tried first and read as brickwork.
+  Decision 9-signs filed (better / artifact). Bridges stay open for a zone that has them.
