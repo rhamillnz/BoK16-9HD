@@ -157,3 +157,5 @@ For each item: before shots → change → after shots → Decision checks → g
   pbr they keep their carved map with a weathered cliff_rock scan over it (colour detail, roughness, fine bump in
   world space), lifted out of the near-black they rendered as. Dressed stone was tried first and read as brickwork.
   Decision 9-signs filed (better / artifact). Bridges stay open for a zone that has them.
+- **8b. Grade B default** (this commit): Decision 8-grade picked B (0.79, A 0.11, C 0.10) but found it too dark (yes
+  0.90), so B is lightened (AO 1.4, contrast 1.13, vignette 0.22) and made the default. Re-check 8-grade-2 filed.
