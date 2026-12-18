@@ -33,8 +33,16 @@ grows on the cliffs and on their tops**. Work through the queue below, as many i
   `Start-Process C:\Users\user\basalt\basalt-server.cmd -WindowStyle Minimized`. Without the flag, work from the
   existing maps plus procedural detail.
 - Cheap workers: Antigravity / Gemini Flash for boilerplate and tests (review every diff yourself).
-- **Not tonight:** TreeGen Studio (ProcThreeTree) and Nightglass Afterstrike. Both need new installs from outside
-  repos; they are parked for the user (see the knowledge-base note).
+- **GPU update (22:50, Reuben):** Basalt is stopped for the night and the GPU is free; Hermes runs on Gemini.
+  ComfyUI + Tatami may be used freely. **Do not restart Basalt.** Stop ComfyUI when a texture batch is done.
+- **TreeGen Studio (ProcThreeTree)** is at `C:\Users\user\extern\ProcThreeTree` (MIT, deps installed with
+  `--ignore-scripts`; Studio: `npx vite` there, on a port other than 5191). It has a WebGPU/TSL module
+  (`src/webgpu.js`: TSL materials, wind node, forest helpers) for three >= 0.187. Use it for item 3: generate pines,
+  broadleaf trees, bushes and cliff shrubs, export GLB with LODs into the override pipeline. Prefer trees you generate
+  from its recipes; for library models, check each one's licence before committing. Don't copy its code into BaK;
+  if we want its TSL wind or materials, add it as a dependency later (ask Reuben).
+- **Nightglass Afterstrike** is at `C:\Users\user\extern\nightglass-afterstrike` (MIT, GLSL/WebGL2). Reference only
+  for spell VFX; optional last item: port one effect to TSL as a test.
 
 ## Decisions: ask Google's Decision model (via Hermes)
 
