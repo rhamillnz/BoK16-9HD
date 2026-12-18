@@ -57,7 +57,7 @@ const GRAVEL_HEIGHT = 0.035;
 const DIRT_HEIGHT = 0.05;
 
 /** Puddle and mud colours (linear). */
-const MUD = vec3(0.06, 0.045, 0.03);
+const MUD = vec3(0.1, 0.075, 0.05);
 const PUDDLE = vec3(0.075, 0.085, 0.1);
 
 /**
@@ -115,9 +115,12 @@ export function createMixedRoadMaterial(
   const across = mix(float(0.5), raw, known).add(meander);
   const fromMiddle = abs(across.sub(0.5));
   const rutAt = style.ruts ? abs(fromMiddle.sub(style.rutOffset)) : fromMiddle;
-  const rutLine = float(1)
-    .sub(smoothstep(style.rutWidth * 0.35, style.rutWidth, rutAt.add(mx_noise_float(p.mul(1.7)).mul(0.008))))
-    .mul(known);
+  // Wheel ruts on cart roads only: footpaths have no dark centre line (it read as a stripe down every path).
+  const rutLine = style.ruts
+    ? float(1)
+        .sub(smoothstep(style.rutWidth * 0.35, style.rutWidth, rutAt.add(mx_noise_float(p.mul(1.7)).mul(0.008))))
+        .mul(known)
+    : float(0);
   const rut = rutLine.mul(rutAmt.min(1));
   const crown = style.ruts
     ? float(1).sub(smoothstep(style.rutOffset - style.rutWidth * 2.2, style.rutOffset - style.rutWidth, fromMiddle))
@@ -137,7 +140,9 @@ export function createMixedRoadMaterial(
   const hole = patches(missing, n01(0.8, 21.7), 0.05);
   const cobbleMask = patches(cobbleAmt, n01(0.09, 1.3)).mul(float(1).sub(hole));
   const gravelMask = patches(gravelAmt, n01(0.15, 7.0));
-  const mud = max(patches(mudAmt.mul(0.6), n01(0.2, 3.0)), rut.mul(mudAmt)).mul(float(1).sub(cobbleMask.mul(0.6)));
+  const mud = max(patches(mudAmt.mul(0.5), n01(0.2, 3.0)), rut.mul(mudAmt).mul(0.3)).mul(
+    float(1).sub(cobbleMask.mul(0.6)),
+  );
   const puddle = smoothstep(0.55, 0.7, n01(0.35, 11.0)).mul(rutLine).mul(puddles.mul(1.6).min(1));
 
   const layers = smoothstep(0.3, 0.7, n01(0.06, 8.2));
@@ -188,7 +193,8 @@ export function createMixedRoadMaterial(
     const cobbled = mix(stones, jointFill, joint.mul(0.85));
     // Layered: dirt, gravel over it, cobbles over that; ruts cut through the loose surfaces.
     let surface = mix(dust, grit, gravelMask);
-    surface = mix(surface, mix(surface, groove, 0.8), rut.mul(float(1).sub(cobbleMask)));
+    // Ruts read by their relief and only a slight darkening (full-strength grooves looked like painted stripes).
+    surface = mix(surface, mix(surface, groove, 0.25), rut.mul(float(1).sub(cobbleMask)));
     surface = mix(surface, cobbled, cobbleMask);
     const kerbTone = mx_noise_float(vec2(kerbCell.floor().mul(7.3), fromMiddle.mul(3))).mul(0.12);
     const kerbStone = vec3(0.27, 0.25, 0.22)
@@ -196,7 +202,7 @@ export function createMixedRoadMaterial(
       .mul(float(1).sub(kerbJoint.mul(0.6)));
     surface = mix(surface, kerbStone, kerb);
     // Mud smears over everything but the tops of the stones; water stands in the ruts.
-    surface = mix(surface, MUD.mul(float(0.8).add(blotch.mul(0.4))), mud.mul(0.85));
+    surface = mix(surface, MUD.mul(float(0.8).add(blotch.mul(0.4))), mud.mul(0.6));
     surface = mix(surface, vec3(0.05, 0.09, 0.025).mul(float(0.8).add(blotch.mul(0.4))), weeds.mul(0.75));
     surface = mix(surface, PUDDLE, puddle);
     const slope = float(1).sub(normalWorld.y.abs());

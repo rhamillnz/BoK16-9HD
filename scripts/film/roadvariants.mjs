@@ -22,6 +22,9 @@ for (let k = 1; k <= 4; k++) {
     for (const [v, a] of Object.entries(views)) shots.push([kind, spot, v, a]);
   for (const [, spot, , a] of shots) await page.evaluate(([s, a]) => window.__film.isoView(60, s, ...a), [spot, a]);
   await page.waitForTimeout(4000);
+  // The first shot after loading sometimes shows the previous view: draw the first one again and settle.
+  await page.evaluate(([s, a]) => window.__film.isoView(60, s, ...a), [shots[0][1], shots[0][3]]);
+  await page.waitForTimeout(2000);
   for (const [kind, spot, v, a] of shots) {
     await page.evaluate(([s, a]) => window.__film.isoView(60, s, ...a), [spot, a]);
     await page.waitForTimeout(1200);
