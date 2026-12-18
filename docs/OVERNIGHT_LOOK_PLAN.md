@@ -117,3 +117,11 @@ For each item: before shots → change → after shots → Decision checks → g
   TreeGen leaves; `driftMotes.ts` adds 220 pollen specks and 70 tumbling leaves in a box around the view's ground
   point, all placed in the vertex shader (one draw call). All ?pbr=1 only. The first pollen was too big and bright
   (read as confetti) and was cut down. Decision 4-life filed (confetti / distracting).
+  Re-check 3-trees-blobs: blobs no 0.88 (fixed). Decision 4-life: distracting no 0.87, but confetti yes 0.81, so the
+  motes go back on the queue.
+- **5. Road props** (this commit, "Road props"): fences and hedges in runs along the outer streets of towns,
+  milestones in the country (one per 150-unit block), rare wayside shrines facing the road. Set out from the
+  1-unit road-mask edge cells along their outward normals (the pbr road field is 5.7-unit cells, too coarse), clear
+  of other roads and slopes. Procedural instanced meshes with triplanar old_wood / dressed_stone (new maps) /
+  hedge_leaves; each prop gets an oriented collision box. Zone 1: 99 fence, 79 hedge, 239 milestone, 92 shrine.
+  Decision 5-props filed (better / floating / boxy).

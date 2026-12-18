@@ -2,10 +2,19 @@ import * as THREE from 'three/webgpu';
 import type { ResourceArchive } from '../formats/archive';
 import { createDriftMotes } from '../render/driftMotes';
 import { createGrass, type Grass } from '../render/grass';
-import { createGroundSampler, groundIsGrassy, roadEdgePoints } from '../render/grassGround';
+import { createGroundSampler, groundIsGrassy, roadEdgePoints, roadMask } from '../render/grassGround';
 import { buildOverrideMeshes } from '../render/overrideResolve';
 import { DEFAULT_ROAD_STONES, ROAD_STONE_CHUNK, ROAD_STONE_FAR, roadStonePlacements } from '../render/roadStones';
 import { pbrRockRequested } from '../render/pbrRock';
+import { sampleRoadField, type RoadField } from '../render/roadField';
+import { roadPropMeshes } from '../render/roadPropMeshes';
+import {
+  DEFAULT_ROAD_PROPS,
+  PROP_FOOTPRINT,
+  orientedFootprint,
+  roadEdges,
+  roadPropPlacements,
+} from '../render/roadProps';
 import { prepareZoneOverrides, type ZoneOverridePlan } from '../render/zoneOverrides';
 import { WORLD_SCALE, buildZoneScene, collectTerrainTriangles, type ZoneScene } from '../render/zoneScene';
 import { buildHeightField, type HeightField } from '../world/heightField';
@@ -28,6 +37,29 @@ function noGrass(): Grass {
 }
 
 /** Stones lying along road and path edges, instanced from the zone's loaded stone models. */
+/** Fences, hedges, milestones and wayside shrines beside the roads (?pbr=1), each with a collision outline. */
+function addRoadProps(scene: ZoneScene, data: ZoneData, heightField: HeightField): void {
+  const field = scene.group.userData.roadField as RoadField | undefined;
+  if (!field) return;
+  const height = (x: number, z: number) => heightField.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE;
+  const mask = roadMask(data);
+  const props = roadPropPlacements(
+    roadEdges(mask, WORLD_SCALE),
+    (x, z) => sampleRoadField(field, x, z),
+    (x, z) => mask.get(Math.round(x) * WORLD_SCALE, -Math.round(z) * WORLD_SCALE),
+    height,
+    { ...DEFAULT_ROAD_PROPS, seed: data.zone },
+  );
+  for (const mesh of roadPropMeshes(props, height)) {
+    scene.group.add(mesh);
+    scene.stats.drawCalls++;
+  }
+  for (const p of props) {
+    const [hx, hz] = PROP_FOOTPRINT[p.kind];
+    scene.collision.push(orientedFootprint(p, hx, hz, WORLD_SCALE));
+  }
+}
+
 function addRoadStones(scene: ZoneScene, data: ZoneData, overrides: ZoneOverridePlan, heightField: HeightField): void {
   const available = new Set(overrides.models.keys());
   const height = (x: number, z: number) => heightField.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE;
@@ -65,6 +97,7 @@ export async function loadZoneScene(archive: ResourceArchive, zone: number, pare
   const scene = buildZoneScene(data, overrides);
   const heightField = buildHeightField(collectTerrainTriangles(data));
   if (!isUndergroundZone(zone)) addRoadStones(scene, data, overrides, heightField);
+  if (!isUndergroundZone(zone) && pbrRockRequested()) addRoadProps(scene, data, heightField);
   // No grass underground: an inert stand-in keeps the quality switch and disposal calls harmless.
   // No grass underground or on snow.
   const outdoors = !isUndergroundZone(zone) && groundIsGrassy(data);
