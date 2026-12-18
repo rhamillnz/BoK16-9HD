@@ -151,3 +151,5 @@ For each item: before shots → change → after shots → Decision checks → g
   depth and radius, saturation, contrast, warm/cool split, vignette); A (warm, gentle AO) is the default until
   Decision 8-grade answers. Key light and fog untouched. Results in: 7-river pass (better yes 0.91, artifact no
   0.86); 6-lanes-2 pass (artifact no 0.93); 4-life-4 confetti yes 0.69 again, so the motes go off next.
+- **4d. Motes opt-in** (this commit): after a third confetti verdict (4-life-4 yes 0.69), drift motes are off unless
+  `?motes=1`; the grass gusts from item 4 stay.

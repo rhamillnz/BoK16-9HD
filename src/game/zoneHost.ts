@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { ResourceArchive } from '../formats/archive';
-import { createDriftMotes } from '../render/driftMotes';
+import { createDriftMotes, driftMotesRequested } from '../render/driftMotes';
 import { createGrass, type Grass } from '../render/grass';
 import { createGroundSampler, groundIsGrassy, roadEdgePoints, roadMask } from '../render/grassGround';
 import { buildOverrideMeshes } from '../render/overrideResolve';
@@ -105,7 +105,8 @@ export async function loadZoneScene(archive: ResourceArchive, zone: number, pare
   const pbr = pbrRockRequested();
   const grass = sampler ? createGrass(parent, sampler, { gusts: pbr }) : noGrass();
   // Pollen and falling leaves in the gusts (?pbr=1).
-  if (sampler && pbr) scene.group.add(createDriftMotes(sampler));
+  // Falling leaves read as confetti in three checks: off unless ?motes=1.
+  if (sampler && pbr && driftMotesRequested()) scene.group.add(createDriftMotes(sampler));
   const info = `zone ${zone}: ${scene.stats.meshItems} meshes, ${scene.stats.sprites} sprites, ${Math.round(scene.stats.triangles / 1000)}k tris, ${scene.collision.length} colliders`;
   return { zone, data, scene, heightField, grass, info };
 }

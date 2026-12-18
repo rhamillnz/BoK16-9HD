@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moteGeometry, rayGround } from './driftMotes';
+import { driftMotesRequested, moteGeometry, rayGround } from './driftMotes';
 
 describe('rayGround', () => {
   it('finds where a downward ray meets the ground, within a step', () => {
@@ -32,5 +32,12 @@ describe('moteGeometry', () => {
       expect(seed.getX(i)).toBeGreaterThanOrEqual(0);
       expect(seed.getX(i)).toBeLessThan(1);
     }
+  });
+});
+
+describe('driftMotesRequested', () => {
+  it('is on only with ?motes=1', () => {
+    expect(driftMotesRequested('?pbr=1')).toBe(false);
+    expect(driftMotesRequested('?pbr=1&motes=1')).toBe(true);
   });
 });

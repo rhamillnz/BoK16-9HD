@@ -145,3 +145,8 @@ export function createDriftMotes(ground: GroundSampler): THREE.Mesh {
   };
   return mesh;
 }
+
+/** Drift motes are opt-in (`?motes=1`): checks read them as confetti. */
+export function driftMotesRequested(search = typeof location === 'undefined' ? '' : location.search): boolean {
+  return new URLSearchParams(search).get('motes') === '1';
+}
