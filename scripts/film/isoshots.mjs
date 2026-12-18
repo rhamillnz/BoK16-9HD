@@ -30,7 +30,9 @@ for (const [tag, query] of [
   for (const spot of ['party', 'start'])
     for (const v of views) {
       await page.evaluate(([s, v]) => window.__film.isoView(60, s, v[1], v[2], v[3], v[4]), [spot, v]);
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.evaluate(
+        () => new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(r))),
+      );
       await page.evaluate(([s, v]) => window.__film.isoView(60, s, v[1], v[2], v[3], v[4]), [spot, v]);
       await page.screenshot({ path: `${out}/${spot}_${v[0]}_${tag}.png` });
       console.log(spot, v[0], tag);
