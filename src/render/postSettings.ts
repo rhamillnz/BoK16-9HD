@@ -90,3 +90,35 @@ export function nextQuality(q: PostQuality): PostQuality {
 export function parseQuality(value: string | null | undefined, fallback: PostQuality): PostQuality {
   return POST_QUALITIES.find((q) => q === value) ?? fallback;
 }
+
+/**
+ * Grades for the ?pbr=1 look (an action-RPG feel: deeper contact shadows, warm light against cool shade, firmer
+ * contrast, a vignette that holds the eye on the party). They override the medium and high presets; `?grade=a|b|c`
+ * picks one to compare, otherwise DEFAULT_PBR_GRADE applies.
+ */
+export type PbrGrade = 'a' | 'b' | 'c';
+
+export const PBR_GRADES: Record<PbrGrade, Partial<PostSettings>> = {
+  /** Warm storybook: gentle AO, warm/cool split, a little more contrast. */
+  a: { aoIntensity: 1.25, aoRadius: 0.9, saturation: 1.08, contrast: 1.1, splitTone: 0.55, vignette: 0.22 },
+  /** Moody: strong AO and contrast, slightly muted colour, heavy vignette. */
+  b: { aoIntensity: 1.6, aoRadius: 1.1, saturation: 0.95, contrast: 1.2, splitTone: 0.7, vignette: 0.35 },
+  /** Clean and bright: light AO, rich colour, mild contrast. */
+  c: { aoIntensity: 1.05, aoRadius: 0.8, saturation: 1.16, contrast: 1.05, splitTone: 0.35, vignette: 0.14 },
+};
+
+export const DEFAULT_PBR_GRADE: PbrGrade = 'a';
+
+/** The grade a page asks for: none without ?pbr=1, else ?grade= when valid, else the default. */
+export function pbrGradeFromSearch(search: string): PbrGrade | undefined {
+  const q = new URLSearchParams(search);
+  if (q.get('pbr') !== '1') return undefined;
+  const g = q.get('grade');
+  return g === 'a' || g === 'b' || g === 'c' ? g : DEFAULT_PBR_GRADE;
+}
+
+/** A quality preset with the pbr grade laid over it (the low preset has no post chain and stays as it is). */
+export function gradedPreset(quality: PostQuality, grade?: PbrGrade): PostSettings {
+  const base = POST_PRESETS[quality];
+  return grade && base.enabled ? { ...base, ...PBR_GRADES[grade] } : base;
+}

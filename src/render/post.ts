@@ -3,7 +3,7 @@ import { Fn, clamp, dot, float, length, mix, pass, screenUV, smoothstep, uniform
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
-import { POST_PRESETS, nextQuality, type PostQuality, type PostSettings } from './postSettings';
+import { gradedPreset, nextQuality, pbrGradeFromSearch, type PostQuality, type PostSettings } from './postSettings';
 
 export interface Post {
   readonly quality: PostQuality;
@@ -33,6 +33,7 @@ export function createPost(
   };
 
   let quality = initial;
+  const pbrGrade = typeof location !== 'undefined' ? pbrGradeFromSearch(location.search) : undefined;
   const pipeline = new THREE.PostProcessing(renderer);
 
   const rebuild = (s: PostSettings) => {
@@ -78,7 +79,7 @@ export function createPost(
   };
 
   const apply = () => {
-    const s = POST_PRESETS[quality];
+    const s = gradedPreset(quality, pbrGrade);
     grade.saturation.value = s.saturation;
     grade.contrast.value = s.contrast;
     grade.splitTone.value = s.splitTone;
@@ -100,7 +101,7 @@ export function createPost(
       return quality;
     },
     render() {
-      if (POST_PRESETS[quality].enabled) pipeline.render();
+      if (gradedPreset(quality, pbrGrade).enabled) pipeline.render();
       else renderer.render(scene, camera);
     },
   };

@@ -147,3 +147,7 @@ For each item: before shots → change → after shots → Decision checks → g
   natural no 0.65), so they are gone; the bend fans stay (a small effect: the verge gaps were mostly narrow).
   Raised banks remain an open idea; they would need grass on top and collision. Falling leaves cut to 24.
   Re-checks filed as 6-lanes-2 and 4-life-4.
+- **8. Grading** (this commit): three pbr grades over the medium/high post presets (`?grade=a|b|c` to compare; AO
+  depth and radius, saturation, contrast, warm/cool split, vignette); A (warm, gentle AO) is the default until
+  Decision 8-grade answers. Key light and fog untouched. Results in: 7-river pass (better yes 0.91, artifact no
+  0.86); 6-lanes-2 pass (artifact no 0.93); 4-life-4 confetti yes 0.69 again, so the motes go off next.
