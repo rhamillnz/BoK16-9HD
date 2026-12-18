@@ -19,6 +19,13 @@ import { angleToRadians } from '../formats/world';
 import { createGrassGroundMaterial, createTerrainMaterial } from './terrainMaterial';
 import { createWaterMaterial } from './waterMaterial';
 import { createHillMaterial } from './hillMaterial';
+import { stripAcross, stripDirection } from './zoneStrip';
+export { stripAcross, stripDirection } from './zoneStrip';
+import { type RoadMaps, createMixedRoadMaterial } from './mixedRoadMaterial';
+import { buildRoadField, roadFieldTexture, sampleRoadField } from './roadField';
+import { type VergeQuad, buildVergeGeometry, createVergeMaterial } from './vergeStrips';
+import { buildHeightField } from '../world/heightField';
+import type { RoadFieldNode } from './roadFieldNode';
 import { hillTriangles, isHillModel } from './hillMesh';
 import { closeOpenSides } from './hillCliffs';
 import { detailHill, type DetailedHill } from './hillDetail';
@@ -112,18 +119,6 @@ function decalLift(model: Model): number {
   return 0;
 }
 
-/**
- * Road and path pieces are 4-sided strips: their two short edges cross the road. Returns, per
- * corner, which long edge it lies on (0 or 1), so the shader knows where across the road it is;
- * -1s for anything that is not a quad.
- */
-export function stripAcross(loop: readonly THREE.Vector3[]): number[] {
-  if (loop.length !== 4) return loop.map(() => -1);
-  const len = (a: number, b: number) => loop[a]!.distanceTo(loop[b]!);
-  // Edges 0-1 and 2-3 shorter: they cross the road, so corners 0 and 3 share one side.
-  return len(0, 1) + len(2, 3) < len(1, 2) + len(3, 0) ? [0, 1, 1, 0] : [0, 0, 1, 1];
-}
-
 /** Accumulates non-indexed triangles for one material. */
 /** Side of the ground cells the hills are batched in (render units). */
 const HILL_CELL = 240;
@@ -135,6 +130,8 @@ class Batch {
   uvs: number[] = [];
   /** Road and path strips: 0 on one edge of the strip, 1 on the other (-1 when unknown). */
   across: number[] = [];
+  /** Road and path strips: unit direction along the strip (x, z), [0, 0] when unknown. */
+  dirs: number[] = [];
 
   geometry(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
@@ -143,6 +140,7 @@ class Batch {
     if (this.colors.length) g.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
     if (this.uvs.length) g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2));
     if (this.across.length) g.setAttribute('roadAcross', new THREE.Float32BufferAttribute(this.across, 1));
+    if (this.dirs.length) g.setAttribute('roadDir', new THREE.Float32BufferAttribute(this.dirs, 2));
     g.computeBoundingSphere();
     return g;
   }
@@ -292,6 +290,8 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   };
 
   const billboards = new Map<number, number[]>();
+  /** Cart-road strip quads (render units), for the verges and ditches beside them. */
+  const roadQuads: VergeQuad[] = [];
   const overridePlacements = new Map<string, THREE.Matrix4[]>();
 
   const c = new THREE.Vector3();
@@ -402,6 +402,9 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
         mat.kind === 'terrain' && (mat.strip === Terrain.Road || mat.strip === Terrain.Path)
           ? stripAcross(loop)
           : undefined;
+      const dir = across ? stripDirection(loop) : undefined;
+      if (across && loop.length === 4)
+        roadQuads.push({ loop, ditch: mat.kind === 'terrain' && mat.strip === Terrain.Road });
       for (let k = 1; k + 1 < loop.length; k++) {
         for (const idx of [0, k, k + 1]) {
           const p = loop[idx]!;
@@ -412,6 +415,7 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
             const span = TERRAIN_TEXTURE_SPAN / WORLD_SCALE;
             batch.uvs.push(p.x / span, p.z / span);
             if (across) batch.across.push(across[idx]!);
+            if (dir) batch.dirs.push(dir[0], dir[1]);
           } else if (mat.kind === 'slot') {
             const uv = corner[Math.min(idx, 3)]!;
             batch.uvs.push(uv[0], uv[1]);
@@ -443,6 +447,13 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   const hillMaterial = createHillMaterial(pbr ? loadRockMaps('cliff_rock') : undefined);
   const meadowMaps = pbr ? loadRockMaps('meadow_ground') : undefined;
   const dirtMaps = pbr ? loadRockMaps('dirt_road') : undefined;
+  const roadMaps: RoadMaps | undefined =
+    pbr && dirtMaps
+      ? { dirt: dirtMaps, gravel: loadRockMaps('gravel_road'), cobble: loadRockMaps('cobble_road') }
+      : undefined;
+  // Where the cart roads and towns are, for paving near towns and for verges and ditches (?pbr=1).
+  const roadField = pbr ? bakeRoadField(zone, terrainBatches.get(Terrain.Road)?.positions ?? []) : undefined;
+  group.userData.roadField = roadField?.field;
   for (const batch of hillCells.values()) addMesh(batch, hillMaterial, 'hills');
   for (const [strip, batch] of terrainBatches) {
     const src = zone.terrain[strip];
@@ -452,15 +463,36 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     map.magFilter = THREE.LinearFilter;
     const material =
       strip === Terrain.Road
-        ? createRoadMaterial(map, ROAD_STYLE, dirtMaps)
+        ? roadMaps
+          ? createMixedRoadMaterial(map, ROAD_STYLE, roadMaps, roadField)
+          : createRoadMaterial(map, ROAD_STYLE)
         : strip === Terrain.Path
-          ? createRoadMaterial(map, PATH_STYLE, dirtMaps)
+          ? roadMaps
+            ? createMixedRoadMaterial(map, PATH_STYLE, roadMaps, roadField)
+            : createRoadMaterial(map, PATH_STYLE)
           : strip === Terrain.Ground
             ? createGrassGroundMaterial(map, meadowMaps)
             : strip === Terrain.River
               ? createWaterMaterial(map)
               : createTerrainMaterial(map, strip);
     addMesh(batch, material, `terrain${strip}`);
+  }
+  // Verges and ditches beside the cart roads (?pbr=1), drawn before the roads so a road covers a neighbour's verge.
+  if (meadowMaps && roadQuads.length) {
+    const heights = buildHeightField(collectTerrainTriangles(zone));
+    const heightAt = (x: number, z: number) => heights.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE;
+    const field = roadField?.field;
+    const fadeAt = (x: number, z: number) =>
+      field ? 1 - Math.min(1, Math.max(0, (sampleRoadField(field, x, z).town - 0.4) / 0.3)) : 1;
+    const geometry = buildVergeGeometry(roadQuads, heightAt, fadeAt);
+    if (geometry) {
+      const verges = new THREE.Mesh(geometry, createVergeMaterial(meadowMaps));
+      verges.name = 'verges';
+      verges.receiveShadow = true;
+      verges.renderOrder = -1;
+      group.add(verges);
+      drawCalls++;
+    }
   }
   for (const [image, batch] of slotBatches) {
     const src = slotImages[image];
@@ -576,6 +608,19 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   }
 
   return { group, collision, stats: { items: items.length, meshItems, sprites, overridden, triangles, drawCalls } };
+}
+
+/** Town buildings (render-space x, z): the models the film's route also treats as town. */
+const TOWN_MODELS: ReadonlySet<string> = new Set(['inn', 'house', 'house1', 'blcksmth', 'temple', 'church']);
+
+function bakeRoadField(zone: ZoneData, roadPositions: readonly number[]): RoadFieldNode | undefined {
+  const buildings: { x: number; z: number }[] = [];
+  for (const it of zone.items) {
+    const name = zone.table.models[it.type]?.name;
+    if (name && TOWN_MODELS.has(name)) buildings.push({ x: it.x / WORLD_SCALE, z: -it.y / WORLD_SCALE });
+  }
+  const field = buildRoadField(roadPositions, buildings);
+  return field ? { field, texture: roadFieldTexture(field) } : undefined;
 }
 
 /**

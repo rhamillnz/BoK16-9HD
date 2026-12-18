@@ -16,7 +16,6 @@ import {
   vec3,
 } from 'three/tsl';
 import { bumpedNormal } from './bump';
-import { type PbrMaps, colourDetail, groundSample } from './pbrRock';
 import { weatherLight } from './weatherUniforms';
 
 /**
@@ -44,15 +43,8 @@ export const PATH_STYLE: RoadStyle = { ruts: false, rutOffset: 0, rutWidth: 0.12
 
 /** Bump height (render units) of the ruts and the lumpy surface. */
 const RUT_DEPTH = 0.12;
-/** Tatami dirt (?pbr=1): world units per repeat, and bump height of its pebbles. */
-export const DIRT_TILE = 3;
-const DIRT_HEIGHT = 0.05;
 
-export function createRoadMaterial(
-  map: THREE.Texture,
-  style: RoadStyle,
-  dirt?: PbrMaps,
-): THREE.MeshStandardNodeMaterial {
+export function createRoadMaterial(map: THREE.Texture, style: RoadStyle): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({
     roughness: 1,
     metalness: 0,
@@ -77,10 +69,6 @@ export function createRoadMaterial(
     ? float(1).sub(smoothstep(style.rutOffset - style.rutWidth * 2.2, style.rutOffset - style.rutWidth, fromMiddle))
     : float(0);
   const weeds = crown.mul(smoothstep(0.1, 0.6, mx_noise_float(p.mul(0.9).add(3.3)).mul(0.5).add(0.5))).mul(known);
-  // Optional Tatami dirt: pebbles, grit and cracks; the ruts and edges stay procedural so they follow the road.
-  const layers = smoothstep(0.3, 0.7, mx_noise_float(p.mul(0.06).add(8.2)).mul(0.5).add(0.5));
-  const dirtColour = dirt ? groundSample(dirt.basecolor, DIRT_TILE, layers) : null;
-  const dirtAo = dirt ? groundSample(dirt.ao, DIRT_TILE, layers).r : null;
 
   material.colorNode = Fn(() => {
     // The original road colour, averaged by sampling the tileable texture coarsely.
@@ -92,13 +80,7 @@ export function createRoadMaterial(
     // Dust: the same earth colour the road had before (original texture pulled towards dusty
     // brown), lighter where dry and patchy, with fine grit.
     const earth = mix(orig.mul(vec3(1.0, 0.92, 0.8)), vec3(0.3, 0.23, 0.15), 0.45);
-    const dust =
-      dirt && dirtColour && dirtAo
-        ? earth
-            .mul(float(0.88).add(blotch.mul(0.3)))
-            .mul(mix(vec3(1), colourDetail(dirt.basecolor, dirtColour), 0.9))
-            .mul(dirtAo.mul(0.5).add(0.5))
-        : earth.mul(float(0.88).add(blotch.mul(0.3))).mul(float(0.9).add(grit.mul(0.2)));
+    const dust = earth.mul(float(0.88).add(blotch.mul(0.3))).mul(float(0.9).add(grit.mul(0.2)));
     // Ruts are packed and a little damp: darker; the churned dust beside them is lighter.
     const groove = earth.mul(vec3(0.52, 0.48, 0.45));
     const rim = float(1)
@@ -116,17 +98,13 @@ export function createRoadMaterial(
 
   // Wet roads take a soft, damp sheen: water collects in the ruts, the dusty crown stays duller.
   // (Any glossier and the overcast sun turns the whole track into shiny metal.)
-  const dryRoughness = dirt ? groundSample(dirt.roughness, DIRT_TILE, layers).r.mul(0.3).add(0.7) : float(1);
-  material.roughnessNode = mix(dryRoughness, float(0.55), weatherLight.wet.mul(float(0.35).add(rut.mul(0.65))));
+  material.roughnessNode = mix(float(1), float(0.55), weatherLight.wet.mul(float(0.35).add(rut.mul(0.65))));
 
   // Ruts sink in, the crown and the dust are lumpy: bump only, the strip itself stays flat.
   const lumps = mx_noise_float(p.mul(2.3))
     .mul(0.25)
     .add(mx_noise_float(p.mul(7.0)).mul(0.1));
-  const relief = lumps.sub(rut).add(weeds.mul(0.3)).mul(RUT_DEPTH);
-  material.normalNode = bumpedNormal(
-    dirt ? relief.add(groundSample(dirt.height, DIRT_TILE, layers).r.mul(DIRT_HEIGHT)) : relief,
-  );
+  material.normalNode = bumpedNormal(lumps.sub(rut).add(weeds.mul(0.3)).mul(RUT_DEPTH));
 
   // Soft, wavy edges into the grass instead of a hard polygon outline.
   const edge = fromMiddle.add(mx_noise_float(p.mul(0.45).add(9.1)).mul(0.04));

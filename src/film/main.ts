@@ -36,7 +36,14 @@ export interface FilmApi {
   renderBlurred(t: number, samples: number, shutter: number): void;
   route: { lengthWorld: number; first: string; town: number };
   /** Test still from an iso-style orbit camera (see the implementation). */
-  isoView(t: number, spot: 'party' | 'start', pitchDeg: number, distance: number, fovDeg: number, lift?: number): void;
+  isoView(
+    t: number,
+    spot: 'party' | 'start' | 'town' | { x: number; z: number },
+    pitchDeg: number,
+    distance: number,
+    fovDeg: number,
+    lift?: number,
+  ): void;
 }
 
 const FILM_LENGTH = 70;
@@ -343,8 +350,16 @@ window.__film = {
   renderBlurred,
   // Test stills from an ISOBaK-style orbit camera (src/iso/cameraRig.ts there): looks at the party, or at the
   // ground under the film's first camera position, from `distance` away at `pitchDeg` below the horizontal.
-  isoView(t: number, spot: 'party' | 'start', pitchDeg: number, distance: number, fovDeg: number, lift = 0) {
-    const at = spot === 'party' ? partyAt : poseAt(0).pos;
+  isoView(
+    t: number,
+    spot: 'party' | 'start' | 'town' | { x: number; z: number },
+    pitchDeg: number,
+    distance: number,
+    fovDeg: number,
+    lift = 0,
+  ) {
+    const at =
+      typeof spot === 'object' ? spot : spot === 'party' ? partyAt : spot === 'town' ? townCentre : poseAt(0).pos;
     const target = new THREE.Vector3(at.x, groundAt(at.x, at.z) + lift, at.z);
     const pitch = (pitchDeg * Math.PI) / 180;
     const az = Math.PI / 4;

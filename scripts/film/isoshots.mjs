@@ -15,19 +15,22 @@ const browser = await chromium.launch({
   headless: true,
   args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11'],
 });
-for (const [tag, query] of [
-  ['before', ''],
-  ['pbr', '?pbr=1'],
-]) {
+const modes = process.argv.includes('--pbr-only')
+  ? [['pbr', '?pbr=1']]
+  : [
+      ['before', ''],
+      ['pbr', '?pbr=1'],
+    ];
+for (const [tag, query] of modes) {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
   await page.goto(`http://localhost:5191/film.html${query}`);
   await page.waitForFunction(() => !!window.__film, null, { timeout: 180_000 });
   // Warm up: compile shaders and load textures from every view first.
-  for (const spot of ['party', 'start'])
+  for (const spot of ['party', 'start', 'town'])
     for (const v of views)
       await page.evaluate(([s, v]) => window.__film.isoView(60, s, v[1], v[2], v[3], v[4]), [spot, v]);
   await page.waitForTimeout(4000);
-  for (const spot of ['party', 'start'])
+  for (const spot of ['party', 'start', 'town'])
     for (const v of views) {
       await page.evaluate(([s, v]) => window.__film.isoView(60, s, v[1], v[2], v[3], v[4]), [spot, v]);
       await page.evaluate(
