@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LEAVES, POLLEN, moteGeometry, rayGround } from './driftMotes';
+import { moteGeometry, rayGround } from './driftMotes';
 
 describe('rayGround', () => {
   it('finds where a downward ray meets the ground, within a step', () => {
@@ -19,8 +19,9 @@ describe('rayGround', () => {
 
 describe('moteGeometry', () => {
   it('has one diamond per mote, pollen first, then leaves', () => {
-    const g = moteGeometry();
-    const n = POLLEN + LEAVES;
+    const POLLEN = 5;
+    const g = moteGeometry(POLLEN, 3);
+    const n = POLLEN + 3;
     expect(g.getAttribute('position').count).toBe(n * 4);
     expect(g.index!.count).toBe(n * 6);
     const seed = g.getAttribute('seed');

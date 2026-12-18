@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { float } from 'three/tsl';
+import { bumpedNormal } from './bump';
 import { hash2 } from './grassMath';
 import { loadRockMaps, triplanar } from './pbrRock';
-import { FENCE_LENGTH, type RoadProp, type RoadPropKind } from './roadProps';
+import { FENCE_LENGTH, PROP_FOOTPRINT, type RoadProp, type RoadPropKind } from './roadProps';
 
 /**
  * Meshes for the road props (roadProps.ts): small procedural models, one instanced mesh per kind and material,
@@ -33,18 +34,23 @@ export function hedgeGeometry(): THREE.BufferGeometry {
   const w = FENCE_LENGTH + 0.2;
   const h = 1.3;
   const d = 1;
-  const g = new THREE.BoxGeometry(w, h, d, 12, 6, 4).translate(0, h / 2 - 0.1, 0);
+  const g = new THREE.BoxGeometry(w, h, d, 20, 8, 6).translate(0, h / 2 - 0.1, 0);
   const p = g.getAttribute('position');
   const v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
-    // Round the top edges in towards the middle.
-    const top = Math.max(0, (v.y - (h - 0.5)) / 0.4);
-    v.z *= 1 - 0.28 * top * top;
-    v.x *= 1 - 0.04 * top * top;
+    // Uneven clipping: the crown rises and falls along the hedge.
+    const crown = 1 + 0.12 * Math.sin(v.x * 1.9 + 0.7) + 0.06 * Math.sin(v.x * 4.3);
+    if (v.y > 0.05) v.y = (v.y + 0.1) * crown - 0.1;
+    // Round the top edges in towards the middle, and the ends (so a run reads as grown, not stacked boxes).
+    const top = Math.max(0, (v.y - (h - 0.55)) / 0.45);
+    const end = Math.max(0, (Math.abs(v.x) - (w / 2 - 0.7)) / 0.7);
+    v.z *= 1 - 0.3 * top * top - 0.25 * end * end;
+    v.y = (v.y + 0.1) * (1 - 0.3 * end * end) - 0.1;
     const lump =
-      0.06 * Math.sin(v.x * 3.1 + v.y * 1.7) * Math.sin(v.z * 4.3 + v.y * 2.9) +
-      0.04 * Math.sin(v.x * 7.7 - v.z * 5.3 + v.y * 6.1);
+      0.1 * Math.sin(v.x * 2.3 + v.y * 1.7) * Math.sin(v.z * 3.1 + v.y * 2.9) +
+      0.06 * Math.sin(v.x * 6.7 - v.z * 5.3 + v.y * 6.1) +
+      0.03 * Math.sin(v.x * 13.1 + v.z * 11.7 - v.y * 9.3);
     const out = new THREE.Vector3(v.x / (w / 2), 0, v.z / (d / 2));
     if (v.y > 0.05) {
       out.y = 0.6;
@@ -83,8 +89,8 @@ export function shrineGeometry(): { stone: THREE.BufferGeometry; wood: THREE.Buf
 const mapsCache = new Map<string, THREE.MeshStandardNodeMaterial>();
 
 /** A triplanar material from public/materials/<name>, `tile` world units per repeat, with optional bounce glow. */
-function propMaterial(name: string, tile: number, glow = 0): THREE.MeshStandardNodeMaterial {
-  const key = `${name}|${tile}|${glow}`;
+function propMaterial(name: string, tile: number, glow = 0, bump = 0.02): THREE.MeshStandardNodeMaterial {
+  const key = `${name}|${tile}|${glow}|${bump}`;
   let m = mapsCache.get(key);
   if (m) return m;
   const maps = loadRockMaps(name);
@@ -93,6 +99,7 @@ function propMaterial(name: string, tile: number, glow = 0): THREE.MeshStandardN
   m.colorNode = colour;
   m.roughnessNode = triplanar(maps.roughness, tile).r;
   if (glow) m.emissiveNode = colour.rgb.mul(float(glow));
+  m.normalNode = bumpedNormal(triplanar(maps.height, tile).r.mul(bump));
   mapsCache.set(key, m);
   return m;
 }
@@ -101,8 +108,26 @@ export function propMaterials(): Record<'wood' | 'stone' | 'hedge', THREE.MeshSt
   return {
     wood: propMaterial('old_wood', 1.4),
     stone: propMaterial('dressed_stone', 1.6),
-    hedge: propMaterial('hedge_leaves', 1.2, 0.12),
+    hedge: propMaterial('hedge_leaves', 1.2, 0.03, 0.12),
   };
+}
+
+/** Lowest ground height under a prop's footprint (its centre and the four corners of its collision box). */
+export function groundUnder(p: RoadProp, height: (x: number, z: number) => number): number {
+  const [hx, hz] = PROP_FOOTPRINT[p.kind];
+  const ax = Math.cos(p.angle),
+    az = -Math.sin(p.angle),
+    bx = Math.sin(p.angle),
+    bz = Math.cos(p.angle);
+  let low = height(p.x, p.z);
+  for (const [u, w] of [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ] as const)
+    low = Math.min(low, height(p.x + ax * hx * u + bx * hz * w, p.z + az * hx * u + bz * hz * w));
+  return low;
 }
 
 /** Instanced meshes for `props`, each standing on `height` (render units), slightly sunk. */
@@ -145,7 +170,8 @@ export function roadPropMeshes(
         );
         const s = kind === 'hedge' ? 0.9 + r(3) * 0.25 : 0.92 + r(3) * 0.16;
         scale.set(1, s, kind === 'hedge' ? s : 1);
-        pos.set(p.x, height(p.x, p.z) - 0.04, p.z);
+        // On the lowest ground under the footprint, so no corner hangs over a dip.
+        pos.set(p.x, groundUnder(p, height) - 0.04, p.z);
         mesh.setMatrixAt(i, m.compose(pos, q, scale));
         const tone = 0.85 + r(4) * 0.3;
         mesh.setColorAt(i, tint.setRGB(tone, tone * (0.97 + r(5) * 0.06), tone * 0.97));

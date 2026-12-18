@@ -20,12 +20,12 @@ import type { GroundSampler } from './grassMath';
 import { WIND_DIR, gustNode } from './windField';
 
 /**
- * Ground life (?pbr=1): pollen motes hanging in the air and a few leaves tumbling down, in a box around the spot the
+ * Ground life (?pbr=1): a few leaves tumbling down (pollen motes are supported but off: twice read as confetti), in a box around the spot the
  * camera looks at. One static mesh: the vertex shader places and moves every mote (drifting downwind, pushed by the
  * gusts of windField.ts, wrapped in world space so they stay put as the view moves), so the CPU only finds the
  * view's ground point each frame.
  */
-export const POLLEN = 140;
+export const POLLEN = 0;
 export const LEAVES = 40;
 /** Side of the box the motes live in (world units). */
 export const MOTE_BOX = 34;

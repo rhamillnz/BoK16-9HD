@@ -133,3 +133,7 @@ For each item: before shots → change → after shots → Decision checks → g
   no banks on short junction quads). The banks reuse the meadow's own material, after a first darker bank material
   read as a bald ridge. Decision 6-lanes filed (natural / artifact).
   Results in: 5-props boxy yes 0.74, floating yes 0.57; 4-life-2 confetti yes 0.60. All three back on the queue.
+- **5b/4c. Props and motes rework** (this commit): hedges get an uneven crown, rounded ends, stronger lumps and a leaf
+  bump (no glow); every prop stands on the lowest ground under its footprint; shrines moved out to 5.4 (they stood in
+  the ditch, which read as floating). Pollen is off (confetti twice); 40 tumbling leaves remain. Re-checks filed as
+  5-props-2 and 4-life-3.

@@ -81,7 +81,7 @@ export interface RoadPropOptions {
 export const DEFAULT_ROAD_PROPS: Omit<RoadPropOptions, 'seed'> = {
   fenceDist: 1.6,
   mileDist: 1.1,
-  shrineDist: 2.6,
+  shrineDist: 5.4,
   fenceBlock: 3,
   runBlock: 18,
   gapChance: 0.2,
