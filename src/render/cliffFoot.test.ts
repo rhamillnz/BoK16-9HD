@@ -54,3 +54,19 @@ describe('cliff floor', () => {
     expect(onCliffFloor(f, 5, 5)).toBe(false);
   });
 });
+
+describe('coarse cells', () => {
+  it('still follow a diagonal wall to a fraction of a unit', () => {
+    // A wall from (0, 0) to (100, 100) on a 48-cell grid: cells about 2.6 units wide, as on a whole zone.
+    const wall = new Float32Array([0, 0, 0, 0, 8, 0, 100, 0, 100]);
+    const f = buildCliffFootField(wall, 48)!;
+    expect(f.cell).toBeGreaterThan(2.5);
+    for (const [x, z, want] of [
+      [50 + 3 / Math.SQRT2, 50 - 3 / Math.SQRT2, 3],
+      [30 - 5 / Math.SQRT2, 30 + 5 / Math.SQRT2, 5],
+    ] as const)
+      expect(Math.abs(sampleCliffFoot(f, x, z) - want)).toBeLessThan(0.25);
+    // On the wall itself the distance has a kink that bilinear sampling rounds off by up to about a quarter cell.
+    expect(sampleCliffFoot(f, 70, 70)).toBeLessThan(f.cell * 0.3);
+  });
+});

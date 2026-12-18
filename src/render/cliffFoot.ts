@@ -1,12 +1,10 @@
 import * as THREE from 'three/webgpu';
 import { patchNoise } from './flora';
 import { hash2 } from './grassMath';
-import { distanceTransform } from './roadField';
 
 /**
- * Distance from the foot of the cliffs, baked like the road field: the hills' steep wall triangles are rasterised
- * from above into a grid, and an exact Euclidean distance transform gives every cell the distance to the nearest
- * wall. The meadow shader lays its scree, soil and thin-grass apron by this distance, and the
+ * Distance from the foot of the cliffs, baked into a grid like the road field: every cell holds the exact distance
+ * from its centre to the nearest steep wall triangle's outline seen from above. The meadow shader lays its scree, soil and thin-grass apron by this distance, and the
  * foot rocks and plants are placed by it. Pure data plus a texture builder, so it can be unit-tested without a GPU.
  */
 export interface CliffFootField {
@@ -50,8 +48,30 @@ export function buildCliffFootField(hillTriangles: ArrayLike<number>, maxCells =
   const cell = Math.max(0.5, Math.max(maxX - minX, maxZ - minZ) / maxCells);
   const w = Math.ceil((maxX - minX) / cell) + 1;
   const h = Math.ceil((maxZ - minZ) / cell) + 1;
-  const seed = new Uint8Array(w * h);
+  const dist = new Float32Array(w * h).fill(CLIFF_FOOT_MAX);
   const covered = new Uint8Array(w * h);
+  const reach = Math.ceil(CLIFF_FOOT_MAX / cell) + 1;
+  // Exact distance from each cell centre to a wall's top-down segment, kept as the minimum: distance to a straight
+  // edge is linear, so bilinear sampling between even coarse cells follows straight and diagonal walls closely.
+  const segment = (px: number, pz: number, qx: number, qz: number) => {
+    const dx = qx - px,
+      dz = qz - pz;
+    const len2 = dx * dx + dz * dz;
+    const i0 = Math.max(0, Math.floor((Math.min(px, qx) - minX) / cell) - reach),
+      i1 = Math.min(w - 1, Math.ceil((Math.max(px, qx) - minX) / cell) + reach);
+    const j0 = Math.max(0, Math.floor((Math.min(pz, qz) - minZ) / cell) - reach),
+      j1 = Math.min(h - 1, Math.ceil((Math.max(pz, qz) - minZ) / cell) + reach);
+    for (let j = j0; j <= j1; j++) {
+      const cz = minZ + j * cell;
+      for (let i = i0; i <= i1; i++) {
+        const cx = minX + i * cell;
+        const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((cx - px) * dx + (cz - pz) * dz) / len2)) : 0;
+        const d = Math.hypot(cx - px - dx * t, cz - pz - dz * t);
+        const k = j * w + i;
+        if (d < dist[k]!) dist[k] = d;
+      }
+    }
+  };
   for (let t = 0; t + 8 < hillTriangles.length; t += 9) {
     coverTriangle(hillTriangles, t, minX, minZ, cell, w, h, covered);
     // Only walls: a grassy hill's gentle flank runs into the meadow without a foot.
@@ -64,50 +84,16 @@ export function buildCliffFootField(hillTriangles: ArrayLike<number>, maxCells =
     const ny = uz * vx - ux * vz;
     const len = Math.hypot(uy * vz - uz * vy, ny, ux * vy - uy * vx);
     if (len < 1e-9 || Math.abs(ny) / len > WALL_MAX_NY) continue;
-    const ax = (hillTriangles[t]! - minX) / cell,
-      az = (hillTriangles[t + 2]! - minZ) / cell;
-    const bx = (hillTriangles[t + 3]! - minX) / cell,
-      bz = (hillTriangles[t + 5]! - minZ) / cell;
-    const cx = (hillTriangles[t + 6]! - minX) / cell,
-      cz = (hillTriangles[t + 8]! - minZ) / cell;
-    // Each corner marks its cell, so walls (seen edge-on from above) still leave their line.
-    for (const [x, z] of [
-      [ax, az],
-      [bx, bz],
-      [cx, cz],
-    ] as const)
-      seed[Math.round(z) * w + Math.round(x)] = 1;
-    const area = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
-    if (Math.abs(area) < 1e-9) {
-      // Edge-on: mark the cells along its longest side.
-      // Mark the cells along all three sides (the longest spans it; the others lie on it).
-      for (const [px, pz, qx, qz] of [
-        [ax, az, bx, bz],
-        [bx, bz, cx, cz],
-        [cx, cz, ax, az],
-      ] as const) {
-        const steps = Math.ceil(Math.hypot(qx - px, qz - pz) * 2) + 1;
-        for (let s = 0; s <= steps; s++)
-          seed[Math.round(pz + ((qz - pz) * s) / steps) * w + Math.round(px + ((qx - px) * s) / steps)] = 1;
-      }
-      continue;
-    }
-    const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))),
-      x1 = Math.min(w - 1, Math.ceil(Math.max(ax, bx, cx)));
-    const z0 = Math.max(0, Math.floor(Math.min(az, bz, cz))),
-      z1 = Math.min(h - 1, Math.ceil(Math.max(az, bz, cz)));
-    for (let j = z0; j <= z1; j++)
-      for (let i = x0; i <= x1; i++) {
-        const w0 = ((bx - i) * (cz - j) - (bz - j) * (cx - i)) / area;
-        const w1 = ((cx - i) * (az - j) - (cz - j) * (ax - i)) / area;
-        const w2 = 1 - w0 - w1;
-        if (w0 >= -0.02 && w1 >= -0.02 && w2 >= -0.02) seed[j * w + i] = 1;
-      }
+    const ax = hillTriangles[t]!,
+      az = hillTriangles[t + 2]!,
+      bx = hillTriangles[t + 3]!,
+      bz = hillTriangles[t + 5]!,
+      cx = hillTriangles[t + 6]!,
+      cz = hillTriangles[t + 8]!;
+    segment(ax, az, bx, bz);
+    segment(bx, bz, cx, cz);
+    segment(cx, cz, ax, az);
   }
-  const raw = distanceTransform(seed, w, h);
-  const dist = new Float32Array(w * h);
-  // Marking whole cells dilates the footprint by up to a cell: take most of that back.
-  for (let i = 0; i < w * h; i++) dist[i] = Math.min(CLIFF_FOOT_MAX, Math.max(0, (raw[i]! - 0.75) * cell));
   return { minX, minZ, cell, w, h, dist, covered };
 }
 
