@@ -8,7 +8,8 @@ import { hash2 } from './grassMath';
  * meshes are in floraField.ts.
  */
 
-export type Habitat = 'meadow' | 'ledge' | 'verge' | 'shore';
+/** `foot`: the meadow along a cliff's foot (ferns, bracken and taller grass hug the base). */
+export type Habitat = 'meadow' | 'ledge' | 'verge' | 'shore' | 'foot';
 
 export interface FloraSpecies {
   /** Model name in the override manifest (`tgf_*`). */
@@ -24,9 +25,9 @@ export interface FloraSpecies {
 }
 
 export const FLORA: readonly FloraSpecies[] = [
-  { model: 'tgf_bracken', habitats: { meadow: 1.2, ledge: 0.8 }, scale: [0.8, 1.25], patch: 14 },
-  { model: 'tgf_ladyfern', habitats: { ledge: 1, shore: 0.5, meadow: 0.25 }, scale: [0.75, 1.15], patch: 6 },
-  { model: 'tgf_deerfern', habitats: { ledge: 1.1, verge: 0.2 }, scale: [0.8, 1.2], patch: 5 },
+  { model: 'tgf_bracken', habitats: { meadow: 1.2, ledge: 0.8, foot: 1.1 }, scale: [0.8, 1.25], patch: 14 },
+  { model: 'tgf_ladyfern', habitats: { ledge: 1, shore: 0.5, meadow: 0.25, foot: 1.1 }, scale: [0.75, 1.15], patch: 6 },
+  { model: 'tgf_deerfern', habitats: { ledge: 1.1, verge: 0.2, foot: 0.8 }, scale: [0.8, 1.2], patch: 5 },
   { model: 'tgf_royalfern', habitats: { shore: 0.8 }, scale: [0.8, 1.1], patch: 7 },
   { model: 'tgf_heather', habitats: { ledge: 1.3, meadow: 0.5 }, scale: [1.4, 2.2], patch: 10, shrub: true },
   { model: 'tgf_gorse', habitats: { meadow: 0.35, ledge: 0.3, verge: 0.15 }, scale: [1, 1.5], patch: 9, shrub: true },
@@ -37,7 +38,7 @@ export const FLORA: readonly FloraSpecies[] = [
   { model: 'tgf_aster', habitats: { ledge: 0.7 }, scale: [1.5, 2.2], patch: 3 },
   {
     model: 'tgf_hairgrass',
-    habitats: { meadow: 0.6, verge: 0.8, ledge: 0.6, shore: 0.6 },
+    habitats: { meadow: 0.6, verge: 0.8, ledge: 0.6, shore: 0.6, foot: 1.2 },
     scale: [1, 1.4],
     patch: 6,
   },
@@ -53,8 +54,8 @@ export interface FloraOptions {
 }
 
 export const DEFAULT_FLORA: Omit<FloraOptions, 'seed'> = {
-  density: { meadow: 0.3, ledge: 0.7, verge: 2.4, shore: 2.2 },
-  cover: { meadow: 0.5, ledge: 0.72, verge: 0.65, shore: 0.85 },
+  density: { meadow: 0.3, ledge: 0.7, verge: 2.4, shore: 2.2, foot: 1 },
+  cover: { meadow: 0.5, ledge: 0.72, verge: 0.65, shore: 0.85, foot: 0.8 },
 };
 
 /** Smooth value noise in [0, 1] on a grid of `cell`, seeded. */

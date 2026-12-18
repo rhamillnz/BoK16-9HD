@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLIFF_FOOT_MAX, buildCliffFootField, sampleCliffFoot } from './cliffFoot';
+import { CLIFF_FOOT_MAX, buildCliffFootField, footSpots, onCliffFloor, sampleCliffFoot } from './cliffFoot';
 
 // A 10x10 flat-topped block from (0,0) to (10,10) at height 5 (two top triangles) plus one wall triangle (edge-on).
 const top = [0, 5, 0, 0, 5, 10, 10, 5, 0, 10, 5, 0, 0, 5, 10, 10, 5, 10];
@@ -29,5 +29,28 @@ describe('cliff foot field', () => {
     expect(buildCliffFootField(new Float32Array(3))).toBeUndefined();
     // Flat ground only: no walls, all far.
     expect(sampleCliffFoot(buildCliffFootField(new Float32Array(top))!, 5, 5)).toBe(12);
+  });
+});
+
+describe('foot spots', () => {
+  it('lie in the band beside the wall, deterministically and in patches', () => {
+    // A long wall along x = 0 from z = 0 to z = 200.
+    const wall = new Float32Array([0, 0, 0, 0, 6, 0, 0, 0, 200, 0, 6, 0, 0, 6, 200, 0, 0, 200]);
+    const f = buildCliffFootField(wall)!;
+    const spots = footSpots(f, 3, 1, 2.5);
+    expect(spots.length).toBeGreaterThan(20);
+    for (const s of spots) expect(Math.abs(s.x)).toBeLessThan(3.6);
+    expect(footSpots(f, 3, 1, 2.5)).toEqual(spots);
+    // Patches leave gaps: no spots somewhere along the wall.
+    const covered = new Set(spots.map((s) => Math.floor(s.z / 10)));
+    expect(covered.size).toBeLessThan(20);
+  });
+});
+
+describe('cliff floor', () => {
+  it('is open ground beside the block, not its top', () => {
+    const f = buildCliffFootField(new Float32Array([...top, ...wall]))!;
+    expect(onCliffFloor(f, 13, 5)).toBe(true);
+    expect(onCliffFloor(f, 5, 5)).toBe(false);
   });
 });

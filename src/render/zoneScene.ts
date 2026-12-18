@@ -23,7 +23,7 @@ import { stripAcross, stripDirection } from './zoneStrip';
 export { stripAcross, stripDirection } from './zoneStrip';
 import { type RoadMaps, createMixedRoadMaterial } from './mixedRoadMaterial';
 import { highwayRecipes, pathRecipes, villageRecipes } from './roadMixes';
-import { buildCliffFootField, cliffFootTexture } from './cliffFoot';
+import { buildCliffFootField, cliffFootTexture, footSpots } from './cliffFoot';
 import { buildRoadField, roadFieldTexture, sampleRoadField } from './roadField';
 import { type VergeQuad, buildVergeGeometry, createVergeMaterial } from './vergeStrips';
 import { buildRiverBandGeometry, createRiverBandMaterial, riverOutline, shoreSpots } from './riverBanks';
@@ -45,6 +45,8 @@ import {
   SCATTER_MODELS,
   SCATTER_PINES,
   SCATTER_ROCKS,
+  SCATTER_SCREE,
+  type ScatterPlacement,
   chunkPlacements,
   footGrid,
   scatterCullDistance,
@@ -643,6 +645,51 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     }
   }
 
+  // Fallen rocks and scree along the cliffs' foot on the meadow side (the new look): drifts, not a hedge, bigger blocks
+  // nearest the wall, part-buried; the rock material darkens their contact band.
+  if (cliffFoot && overrides) {
+    const blocks = SCATTER_ROCKS.filter((n) => overrides.models.has(n));
+    // (Not the rock pile: its own dark material reads black down here.)
+    const stones = SCATTER_SCREE.filter((n) => n !== 'rockpile' && overrides.models.has(n));
+    if (blocks.length || stones.length) {
+      const footHeights = buildHeightField(collectTerrainTriangles(zone));
+      const placed: ScatterPlacement[] = [];
+      const up = new THREE.Vector3(0, 1, 0);
+      for (const s of footSpots(cliffFoot.field, zone.zone + 17, 0.45, 2.6, 0.45, 4)) {
+        const y = footHeights.getHeight(s.x * WORLD_SCALE, -s.z * WORLD_SCALE) / WORLD_SCALE;
+        if (!Number.isFinite(y)) continue;
+        const block = blocks.length && (s.d < 1.2 ? s.r < 0.45 : s.r < 0.12);
+        const list = block ? blocks : stones;
+        if (!list.length) continue;
+        const name = list[Math.floor(((s.r * 7.31) % 1) * list.length)]!;
+        const k = block ? 0.35 + ((s.r * 13.7) % 1) * 0.6 : 0.9 + ((s.r * 5.3) % 1) * 0.9;
+        const q = new THREE.Quaternion().setFromAxisAngle(up, s.r * 97);
+        // Part-buried: blocks sink a third of their height, stones a little.
+        const sink = block ? k * 0.45 : 0.02;
+        placed.push({
+          name,
+          matrix: new THREE.Matrix4().compose(
+            new THREE.Vector3(s.x, y - sink, s.z),
+            q,
+            new THREE.Vector3(k, k * (0.8 + s.r * 0.4), k),
+          ),
+        });
+      }
+      for (const chunk of chunkPlacements(placed, SCATTER_CHUNK_CELL)) {
+        const meshes = buildOverrideMeshes(chunk.name, overrides.models.get(chunk.name)!, chunk.matrices);
+        applyScatterRockMaterial(chunk.name, meshes, boulderMaps);
+        for (const mesh of meshes) {
+          mesh.castShadow = false;
+          mesh.name = `foot:${chunk.name}`;
+          const bs = mesh.boundingSphere!;
+          mesh.userData.chunk = { x: bs.center.x, z: bs.center.z, r: bs.radius, far: scatterCullDistance(chunk.name) };
+          group.add(mesh);
+          drawCalls++;
+        }
+      }
+    }
+  }
+
   // Grass tufts on cliff ledges and tops, and hanging over the rims (?pbr=1), streamed around the view.
   if (pbr && hillPositions.length) {
     group.add(createTuftField(new Float32Array(hillPositions), { ...DEFAULT_TUFTS, seed: zone.zone }));
@@ -669,6 +716,14 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
           hills: hillPositions.length ? new Float32Array(hillPositions) : undefined,
           verges: roadQuads.flatMap((q) => quadSides(q.loop)),
           shore: riverOutline(river),
+          foot: cliffFoot
+            ? footSpots(cliffFoot.field, zone.zone + 31, 0.9, 2.6, 0.38, 6).map((p) => ({
+                x: p.x,
+                y: heightAt(p.x, p.z),
+                z: p.z,
+                habitat: 'foot' as const,
+              }))
+            : undefined,
           heightAt,
           // Not in town centres or on the roads themselves.
           skip: field

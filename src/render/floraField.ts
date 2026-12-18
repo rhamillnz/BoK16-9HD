@@ -47,6 +47,8 @@ export interface FloraSources {
   /** Road sides and the shore, outward normals. */
   verges?: readonly FloraEdge[];
   shore?: readonly FloraEdge[];
+  /** Ready-made sites along the cliffs' foot. */
+  foot?: readonly FloraSite[];
   heightAt: (x: number, z: number) => number;
   /** No plants here (town centres, roads). */
   skip?: (x: number, z: number) => boolean;
@@ -74,6 +76,7 @@ export function floraCellPlants(
     hills: Map<string, number[]>;
     verges: Map<string, FloraEdge[]>;
     shore: Map<string, FloraEdge[]>;
+    foot: Map<string, FloraSite[]>;
   },
   key: string,
   opts: FloraOptions,
@@ -93,6 +96,8 @@ export function floraCellPlants(
   }
   const s = bins.shore.get(key);
   if (s) sites.push(...edgeSites(s, opts.density.shore, -0.25, 1.2, 'shore', src.heightAt, seed + 4));
+  const ft = bins.foot.get(key);
+  if (ft) sites.push(...ft);
   const kept = src.skip ? sites.filter((p) => !src.skip!(p.x, p.z)) : sites;
   return floraPlants(kept, opts);
 }
@@ -114,8 +119,21 @@ export function createFloraField(
     hills: src.hills ? binTriangles(src.hills, FLORA_CELL) : new Map<string, number[]>(),
     verges: binEdges(src.verges),
     shore: binEdges(src.shore),
+    foot: new Map<string, FloraSite[]>(),
   };
-  const keys = new Set([...bins.meadow.keys(), ...bins.hills.keys(), ...bins.verges.keys(), ...bins.shore.keys()]);
+  for (const site of src.foot ?? []) {
+    const key = `${Math.floor(site.x / FLORA_CELL)},${Math.floor(site.z / FLORA_CELL)}`;
+    let list = bins.foot.get(key);
+    if (!list) bins.foot.set(key, (list = []));
+    list.push(site);
+  }
+  const keys = new Set([
+    ...bins.meadow.keys(),
+    ...bins.hills.keys(),
+    ...bins.verges.keys(),
+    ...bins.shore.keys(),
+    ...bins.foot.keys(),
+  ]);
   interface Cell {
     near: THREE.InstancedMesh[];
     far: THREE.InstancedMesh[];

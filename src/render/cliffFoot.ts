@@ -1,4 +1,6 @@
 import * as THREE from 'three/webgpu';
+import { patchNoise } from './flora';
+import { hash2 } from './grassMath';
 import { distanceTransform } from './roadField';
 
 /**
@@ -16,6 +18,8 @@ export interface CliffFootField {
   h: number;
   /** Distance (render units) to the nearest cliff wall (seen from above), capped at CLIFF_FOOT_MAX. */
   dist: Float32Array;
+  /** 1 where a hill lies over the cell (its top, ledges or walls), 0 on open ground. */
+  covered: Uint8Array;
 }
 
 /** Distances are stored up to this (render units); the apron is a few units wide. */
@@ -47,7 +51,9 @@ export function buildCliffFootField(hillTriangles: ArrayLike<number>, maxCells =
   const w = Math.ceil((maxX - minX) / cell) + 1;
   const h = Math.ceil((maxZ - minZ) / cell) + 1;
   const seed = new Uint8Array(w * h);
+  const covered = new Uint8Array(w * h);
   for (let t = 0; t + 8 < hillTriangles.length; t += 9) {
+    coverTriangle(hillTriangles, t, minX, minZ, cell, w, h, covered);
     // Only walls: a grassy hill's gentle flank runs into the meadow without a foot.
     const ux = hillTriangles[t + 3]! - hillTriangles[t]!,
       uy = hillTriangles[t + 4]! - hillTriangles[t + 1]!,
@@ -102,7 +108,49 @@ export function buildCliffFootField(hillTriangles: ArrayLike<number>, maxCells =
   const dist = new Float32Array(w * h);
   // Marking whole cells dilates the footprint by up to a cell: take most of that back.
   for (let i = 0; i < w * h; i++) dist[i] = Math.min(CLIFF_FOOT_MAX, Math.max(0, (raw[i]! - 0.75) * cell));
-  return { minX, minZ, cell, w, h, dist };
+  return { minX, minZ, cell, w, h, dist, covered };
+}
+
+/** Marks the cells under a triangle (seen from above) whose centre it covers, plus its corners' cells. */
+function coverTriangle(
+  tri: ArrayLike<number>,
+  t: number,
+  minX: number,
+  minZ: number,
+  cell: number,
+  w: number,
+  h: number,
+  out: Uint8Array,
+): void {
+  const ax = (tri[t]! - minX) / cell,
+    az = (tri[t + 2]! - minZ) / cell;
+  const bx = (tri[t + 3]! - minX) / cell,
+    bz = (tri[t + 5]! - minZ) / cell;
+  const cx = (tri[t + 6]! - minX) / cell,
+    cz = (tri[t + 8]! - minZ) / cell;
+  out[Math.round(az) * w + Math.round(ax)] = 1;
+  out[Math.round(bz) * w + Math.round(bx)] = 1;
+  out[Math.round(cz) * w + Math.round(cx)] = 1;
+  const area = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+  if (Math.abs(area) < 1e-9) return;
+  const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))),
+    x1 = Math.min(w - 1, Math.ceil(Math.max(ax, bx, cx)));
+  const z0 = Math.max(0, Math.floor(Math.min(az, bz, cz))),
+    z1 = Math.min(h - 1, Math.ceil(Math.max(az, bz, cz)));
+  for (let j = z0; j <= z1; j++)
+    for (let i = x0; i <= x1; i++) {
+      const w0 = ((bx - i) * (cz - j) - (bz - j) * (cx - i)) / area;
+      const w1 = ((cx - i) * (az - j) - (cz - j) * (ax - i)) / area;
+      if (w0 >= 0 && w1 >= 0 && w0 + w1 <= 1) out[j * w + i] = 1;
+    }
+}
+
+/** True on open ground (no hill over the cell): the foot below a cliff, not the top of one. */
+export function onCliffFloor(f: CliffFootField, x: number, z: number): boolean {
+  const i = Math.round((x - f.minX) / f.cell),
+    j = Math.round((z - f.minZ) / f.cell);
+  if (i < 0 || j < 0 || i >= f.w || j >= f.h) return true;
+  return !f.covered[j * f.w + i];
 }
 
 /** Distance from the hills' foot at a render-space point (bilinear; outside the grid: CLIFF_FOOT_MAX). */
@@ -134,4 +182,45 @@ export function cliffFootTexture(f: CliffFootField): THREE.DataTexture {
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
+}
+
+export interface FootSpot {
+  x: number;
+  z: number;
+  /** Distance from the wall. */
+  d: number;
+  /** Hash in [0, 1) for the spot's own choices. */
+  r: number;
+}
+
+/**
+ * Spots along the cliff foot on open ground (distance in (0, maxDist]), one try per field cell kept with `rate`, only inside
+ * patches (slow noise above `patchCut`), so rubble lies in drifts with clean stretches of foot between them.
+ */
+export function footSpots(
+  f: CliffFootField,
+  seed: number,
+  rate: number,
+  maxDist: number,
+  patchCut = 0.5,
+  tries = 1,
+): FootSpot[] {
+  const out: FootSpot[] = [];
+  for (let j = 0; j < f.h; j++)
+    for (let i = 0; i < f.w; i++) {
+      const cellDist = f.dist[j * f.w + i]!;
+      // Cells a little beyond the band can still hold spots inside it.
+      if (cellDist <= 0 || cellDist > maxDist + f.cell * 0.5) continue;
+      for (let k = 0; k < tries; k++) {
+        const key = i * 8 + k;
+        if (hash2(key, j, seed) >= rate) continue;
+        const x = f.minX + (i + hash2(j, key, seed + 1) - 0.5) * f.cell;
+        const z = f.minZ + (j + hash2(key + 7, j, seed + 2) - 0.5) * f.cell;
+        const d = sampleCliffFoot(f, x, z);
+        if (d <= 0.15 || d > maxDist) continue;
+        if (patchNoise(x, z, 9, seed + 3) < patchCut || !onCliffFloor(f, x, z)) continue;
+        out.push({ x, z, d, r: hash2(key, j + 3, seed + 4) });
+      }
+    }
+  return out;
 }
