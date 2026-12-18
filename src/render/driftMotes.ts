@@ -25,8 +25,8 @@ import { WIND_DIR, gustNode } from './windField';
  * gusts of windField.ts, wrapped in world space so they stay put as the view moves), so the CPU only finds the
  * view's ground point each frame.
  */
-export const POLLEN = 220;
-export const LEAVES = 70;
+export const POLLEN = 140;
+export const LEAVES = 40;
 /** Side of the box the motes live in (world units). */
 export const MOTE_BOX = 34;
 /** Height leaves fall from, above the ground at the view's focus. */
@@ -109,20 +109,29 @@ export function createDriftMotes(ground: GroundSampler): THREE.Mesh {
   const away = normalize(vec2(px.sub(cameraPosition.x), pz.sub(cameraPosition.z)).add(vec2(0.0001, 0)));
   const right = vec2(away.y.negate(), away.x);
   const tumble = mix(float(1), sin(t.mul(4.5).add(seed.z.mul(30))), leaf);
-  const size = mix(float(0.018), float(0.12), leaf);
-  const w = corner.x.mul(size).mul(tumble);
-  const h = corner.y.mul(size).mul(mix(float(1), float(0.6), leaf));
+  const size = mix(float(0.03), float(0.1), leaf);
+  const w = corner.x
+    .mul(size)
+    .mul(tumble)
+    .mul(mix(float(1), float(0.4), leaf));
+  // Leaves are long and narrow; pollen a soft round speck (its diamond faded from the centre out).
+  const h = corner.y.mul(size).mul(mix(float(1), float(1.4), leaf));
 
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
   material.positionNode = vec3(px.add(right.x.mul(w)), py.add(h), pz.add(right.y.mul(w)));
-  const pollenColour = vec3(1.0, 0.93, 0.72);
-  const leafColour = mix(vec3(0.2, 0.24, 0.07), vec3(0.3, 0.19, 0.07), seed.z);
+  const pollenColour = vec3(0.95, 0.88, 0.66);
+  const leafColour = mix(vec3(0.11, 0.13, 0.04), vec3(0.17, 0.1, 0.04), seed.z);
   material.colorNode = mix(pollenColour, leafColour, leaf);
   // Fade at the box's edge and as a leaf lands, so nothing pops.
   const edge = max(abs(px.sub(focus.x)), abs(pz.sub(focus.z)));
   const boxFade = float(1).sub(smoothstep(MOTE_BOX * 0.36, MOTE_BOX * 0.48, edge));
   const landFade = mix(float(1), float(1).sub(smoothstep(0.9, 1, fall)), leaf);
-  material.opacityNode = boxFade.mul(landFade).mul(mix(float(0.45), float(0.9), leaf));
+  const radial = vec2(corner.x, corner.y).length();
+  const soft = mix(float(1).sub(smoothstep(0.1, 0.75, radial)), float(1), leaf);
+  material.opacityNode = boxFade
+    .mul(landFade)
+    .mul(soft)
+    .mul(mix(float(0.35), float(0.85), leaf));
 
   const mesh = new THREE.Mesh(moteGeometry(), material);
   mesh.name = 'drift-motes';

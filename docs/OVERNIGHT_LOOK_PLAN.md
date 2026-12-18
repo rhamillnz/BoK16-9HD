@@ -125,3 +125,5 @@ For each item: before shots → change → after shots → Decision checks → g
   of other roads and slopes. Procedural instanced meshes with triplanar old_wood / dressed_stone (new maps) /
   hedge_leaves; each prop gets an oriented collision box. Zone 1: 99 fence, 79 hedge, 239 milestone, 92 shrine.
   Decision 5-props filed (better / floating / boxy).
+- **4b. Motes, less confetti** (this commit): pollen is now 140 soft round specks (faded from the centre, dimmer),
+  leaves 40 long, narrow and darker. Re-check filed as 4-life-2.
