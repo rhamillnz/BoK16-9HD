@@ -170,3 +170,7 @@ For each item: before shots → change → after shots → Decision checks → g
   striped across the boards, still there at a fifth of the strength), so wooden signs keep the kit material and only
   the stone markers get the scan. 2-streaks-3: natural no 0.51 / yes 0.49, pattern no 0.86, so the streaks stay (up
   from no 0.89; no fault found), borderline, logged. Bridges: no bridge models exist in the manifest or code.
+- **10. Nightglass port (optional)** (this commit): the crater decal from Afterstrike's Fault Engine ported to TSL
+  (`impactCrater.ts`, credited, MIT): radial cracks glow gold, a ring runs ahead, everything cools by 2.5 s. Not yet
+  hooked to any game event; shown in the film through a test script (the film API gains `groundAt` for that).
+  Decision 10-crater filed.

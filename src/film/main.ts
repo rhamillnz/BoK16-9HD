@@ -29,6 +29,8 @@ declare global {
 export interface FilmApi {
   /** The stage's scene, for probes in test scripts. */
   scene: THREE.Scene;
+  /** Ground height under world (x, z), for placing test objects. */
+  groundAt(x: number, z: number): number;
   hills?: [number, number, number, string][];
   length: number;
   fps: number;
@@ -347,6 +349,7 @@ function renderBlurred(t: number, samples: number, shutter: number): void {
 
 window.__film = {
   scene,
+  groundAt,
   length: FILM_LENGTH,
   fps: FPS,
   render,
