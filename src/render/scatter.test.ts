@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SCATTER,
+  PBR_ROCK_SCATTER,
+  ROCK_SINK,
   SCATTER_COVER,
   SCATTER_MODELS,
   SCATTER_PINES,
@@ -207,5 +209,54 @@ describe('boulders on sheer walls', () => {
     // A tall wall whose foot is far below (the scree band ends 2 units above the foot).
     const placed = scatterOnTriangles(wall(40, 30), all, { ...opts, screeDensity: 0, rockDensity: 0.5 });
     expect(countBy(placed, isRock)).toBe(0);
+  });
+});
+
+describe('?pbr=1 boulders', () => {
+  const rocksOnly = { ...opts, coverDensity: 0, shrubDensity: 0, pineDensity: 0, screeDensity: 0, rockDensity: 0.2 };
+  const pbr = { ...rocksOnly, ...PBR_ROCK_SCATTER };
+  const ground = 2;
+  const scales = (m: { matrix: { elements: ArrayLike<number> } }) => {
+    const e = m.matrix.elements;
+    return { xz: Math.hypot(e[0]!, e[1]!, e[2]!), y: Math.hypot(e[4]!, e[5]!, e[6]!) };
+  };
+  const rocks = (o: typeof rocksOnly) =>
+    scatterOnTriangles(square(0, 0, 60, ground), all, o).filter((p) => isRock(p.name));
+
+  it('leaves the default placement unchanged: no clusters, the old squash range and sink', () => {
+    const res = rocks(rocksOnly);
+    expect(res.length).toBeGreaterThan(50);
+    for (const r of res) {
+      const { xz, y } = scales(r);
+      expect(y / xz).toBeGreaterThanOrEqual(0.85 - 1e-9);
+      expect(y / xz).toBeLessThanOrEqual(1.15 + 1e-9);
+      // Flat ground: sunk ROCK_SINK times the plain scale, whatever the squash.
+      expect(pos(r).y).toBeCloseTo(ground - ROCK_SINK * xz, 6);
+    }
+  });
+
+  it('sinks each boulder by ROCK_SINK times its height scale, so flat slabs keep their top above ground', () => {
+    for (const r of rocks(pbr)) {
+      const { xz, y } = scales(r);
+      expect(y / xz).toBeGreaterThanOrEqual(PBR_ROCK_SCATTER.rockSquash![0] - 1e-9);
+      expect(y / xz).toBeLessThanOrEqual(PBR_ROCK_SCATTER.rockSquash![1] + 1e-9);
+      expect(pos(r).y).toBeCloseTo(ground - ROCK_SINK * y, 6);
+    }
+  });
+
+  it('adds small stones clustered around the boulders', () => {
+    const plain = rocks({ ...rocksOnly, ...PBR_ROCK_SCATTER, rockClusterChance: 0 });
+    const clustered = rocks(pbr);
+    expect(clustered.length).toBeGreaterThan(plain.length * 1.3);
+    const small = (list: typeof plain) => list.filter((r) => scales(r).xz < 0.8).length;
+    expect(small(plain)).toBe(0);
+    expect(small(clustered)).toBeGreaterThan(0);
+    // Every small stone lies within reach of a full-size boulder.
+    const big = clustered.filter((r) => scales(r).xz >= 0.8).map(pos);
+    for (const r of clustered.filter((r) => scales(r).xz < 0.8)) {
+      const p = pos(r);
+      const near = Math.min(...big.map((b) => Math.hypot(b.x - p.x, b.z - p.z)));
+      expect(near).toBeLessThanOrEqual(3.6 * 2.5 + 1e-6);
+    }
   });
 });

@@ -44,6 +44,12 @@ export interface ScatterOptions {
   rockMaxSlope: number;
   /** Share of boulders placed as big outcrops (2-3.6x), so tops and ledges read as rocky. */
   outcropChance: number;
+  /** Boulder height squash range (y scale over x/z scale): low values give flat slabs. */
+  rockSquash: [number, number];
+  /** Chance that a boulder brings a cluster of 1-3 small broken-off stones around it (0 = never). */
+  rockClusterChance: number;
+  /** Sink each boulder by ROCK_SINK times its height scale (so flat slabs are not buried); off keeps the old sink. */
+  rockSinkFollowsSquash: boolean;
   /** Plants only where the face normal.y is at least this (ledges and tops) and no higher than `plantMaxAltitude`. */
   plantMinNormalY: number;
   plantMaxAltitude: number;
@@ -68,6 +74,22 @@ export interface ScatterOptions {
   maxInstances: number;
 }
 
+/**
+ * Boulders sink this far (model units, so times their scale) along the ground normal: the rock models stand on y = 0,
+ * so the ground line runs about this high up each model. The PBR rock material darkens a contact band there.
+ */
+export const ROCK_SINK = 0.8;
+
+/** The ?pbr=1 look: more size and shape variety, flat slabs, and small stones clustered around the big ones. */
+export const PBR_ROCK_SCATTER: Partial<Omit<ScatterOptions, 'seed'>> = {
+  outcropChance: 0.18,
+  rockSquash: [0.72, 1.2],
+  rockClusterChance: 0.45,
+  rockSinkFollowsSquash: true,
+  // Room for the cluster stones without thinning out the big boulders.
+  maxRocks: 26000,
+};
+
 export const DEFAULT_SCATTER: Omit<ScatterOptions, 'seed'> = {
   coverDensity: 0.2,
   shrubDensity: 0.05,
@@ -80,6 +102,9 @@ export const DEFAULT_SCATTER: Omit<ScatterOptions, 'seed'> = {
   steepRockBoost: 5,
   rockMaxSlope: 0.6,
   outcropChance: 0.12,
+  rockSquash: [0.85, 1.15],
+  rockClusterChance: 0,
+  rockSinkFollowsSquash: false,
   plantMinNormalY: 0.75,
   plantMaxAltitude: 40,
   pineMinNormalY: 0.93,
@@ -386,8 +411,35 @@ export function scatterOnTriangles(
         const s = slope <= opts.steep && rand() < opts.outcropChance ? 2 + rand() * 1.6 : 0.8 + rand() * 1.2;
         const lean = new THREE.Quaternion().setFromUnitVectors(up, n.clone().lerp(up, 0.4).normalize());
         q.premultiply(lean);
-        p.addScaledVector(n, -0.8 * s);
-        place(out.rocks, rocks[Math.floor(rand() * rocks.length)]!, s, 0.85 + rand() * 0.3);
+        const [sqLo, sqHi] = opts.rockSquash;
+        const name = rocks[Math.floor(rand() * rocks.length)]!;
+        const squash = sqLo + rand() * (sqHi - sqLo);
+        // With rockSinkFollowsSquash the ground line stays ROCK_SINK up the model however flat it is.
+        const sinkOf = (size: number, sq: number) => ROCK_SINK * size * (opts.rockSinkFollowsSquash ? sq : 1);
+        p.addScaledVector(n, -sinkOf(s, squash));
+        place(out.rocks, name, s, squash);
+        if (opts.rockClusterChance > 0 && slope <= opts.steep && rand() < opts.rockClusterChance) {
+          // Broken-off stones around the boulder, on the same ground plane (the tangent of the face).
+          const centre = p.clone().addScaledVector(n, sinkOf(s, squash));
+          const t1 = new THREE.Vector3(1, 0, 0).cross(n);
+          if (t1.lengthSq() < 1e-6) t1.set(0, 0, 1);
+          t1.normalize();
+          const t2 = n.clone().cross(t1);
+          const stones = 1 + Math.floor(rand() * 3);
+          for (let j = 0; j < stones; j++) {
+            const a = rand() * Math.PI * 2;
+            const r = s * (1.2 + rand() * 1.3);
+            const sj = s * (0.2 + rand() * 0.25);
+            const stone = rocks[Math.floor(rand() * rocks.length)]!;
+            const sq = sqLo + rand() * (sqHi - sqLo);
+            p.copy(centre)
+              .addScaledVector(t1, Math.cos(a) * r)
+              .addScaledVector(t2, Math.sin(a) * r)
+              .addScaledVector(n, -sinkOf(sj, sq));
+            q.setFromAxisAngle(up, rand() * Math.PI * 2).premultiply(lean);
+            place(out.rocks, stone, sj, sq);
+          }
+        }
       }
     }
   }

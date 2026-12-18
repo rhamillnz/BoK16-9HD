@@ -13,7 +13,7 @@ const exe = `${process.env.LOCALAPPDATA}\\ms-playwright\\chromium-1243\\chrome-w
 const browser = await chromium.launch({
   executablePath: exe,
   headless: true,
-  args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11'],
+  args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--mute-audio'],
 });
 const modes = process.argv.includes('--pbr-only')
   ? [['pbr', '?pbr=1']]

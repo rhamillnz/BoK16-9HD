@@ -34,6 +34,7 @@ import { HILL_FOLIAGE, applyInstanceColors, isPlantModel, styleInstances, treeOv
 import { applyScatterRockMaterial } from './scatterRockMaterial';
 import {
   DEFAULT_SCATTER,
+  PBR_ROCK_SCATTER,
   SCATTER_CHUNK_CELL,
   SCATTER_MODELS,
   SCATTER_PINES,
@@ -445,7 +446,9 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     'flat',
   );
   const pbr = pbrRockRequested();
-  const hillMaterial = createHillMaterial(pbr ? loadRockMaps('cliff_rock') : undefined);
+  const cliffMaps = pbr ? loadRockMaps('cliff_rock') : undefined;
+  const hillMaterial = createHillMaterial(cliffMaps);
+  const boulderMaps = cliffMaps ? { rock: cliffMaps, moss: loadRockMaps('cliff_moss') } : undefined;
   const meadowMaps = pbr ? loadRockMaps('meadow_ground') : undefined;
   const dirtMaps = pbr ? loadRockMaps('dirt_road') : undefined;
   const roadMaps: RoadMaps | undefined =
@@ -532,7 +535,7 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     const styled = isPlantModel(name) ? styleInstances(zone.zone, placements) : undefined;
     const meshes = buildOverrideMeshes(name, overrides!.models.get(name)!, styled?.matrices ?? placements);
     if (styled) applyInstanceColors(meshes, styled.colors);
-    applyScatterRockMaterial(name, meshes);
+    applyScatterRockMaterial(name, meshes, boulderMaps);
     for (const mesh of meshes) {
       group.add(mesh);
       drawCalls++;
@@ -544,13 +547,17 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   const hillPositions = [...hillCells.values()].flatMap((b) => b.positions);
   if (overrides && hillPositions.length) {
     const available = new Set(SCATTER_MODELS.filter((n) => overrides.models.has(n)));
-    const placed = scatterOnTriangles(hillPositions, available, { ...DEFAULT_SCATTER, seed: zone.zone });
+    const placed = scatterOnTriangles(hillPositions, available, {
+      ...DEFAULT_SCATTER,
+      ...(pbr ? PBR_ROCK_SCATTER : {}),
+      seed: zone.zone,
+    });
     for (const chunk of chunkPlacements(placed, SCATTER_CHUNK_CELL)) {
       const name = chunk.name;
       const styled = isPlantModel(name) ? styleInstances(zone.zone, chunk.matrices, HILL_FOLIAGE) : undefined;
       const meshes = buildOverrideMeshes(name, overrides.models.get(name)!, styled?.matrices ?? chunk.matrices);
       if (styled) applyInstanceColors(meshes, styled.colors);
-      applyScatterRockMaterial(name, meshes);
+      applyScatterRockMaterial(name, meshes, boulderMaps);
       // Ground cover, shrubs and loose stones are too small to read as shadows; they only cost shadow-pass time.
       const noShadow =
         !(SCATTER_ROCKS as readonly string[]).includes(name) && !(SCATTER_PINES as readonly string[]).includes(name);

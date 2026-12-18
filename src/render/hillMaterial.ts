@@ -26,8 +26,8 @@ const GRANITE = vec3(0.85, 0.95, 1.12);
 const SANDSTONE = vec3(1.6, 1.25, 0.75);
 const IRONSTONE = vec3(1.55, 0.85, 0.6);
 /** Hillside plants: dark green scrub and olive moss. */
-const SCRUB = vec3(0.04, 0.075, 0.025);
-const MOSS = vec3(0.11, 0.115, 0.035);
+export const SCRUB = vec3(0.04, 0.075, 0.025);
+export const MOSS = vec3(0.11, 0.115, 0.035);
 /** Region noise scale: a few hills share a rock type, the next group has another. */
 const REGION_SCALE = 0.014;
 /** Exponent applied to the palette colour (< 1 brightens dark colours most). */
@@ -61,6 +61,30 @@ const relief = Fn(() => {
 });
 
 /**
+ * The rock type at this world position: horizontal strata bands (0..1), the second region noise (0..1) and the
+ * regional tint (granite, sandstone, ironstone). Shared with the boulders so they match the hill they sit on.
+ */
+export function rockRegion() {
+  const p = positionWorld.xz;
+  const bands = mx_noise_float(vec3(positionWorld.x.mul(0.05), positionWorld.y.mul(2.2), positionWorld.z.mul(0.05)))
+    .mul(0.5)
+    .add(0.5);
+  // The rock type drifts across the zone, so neighbouring groups of hills differ in colour.
+  const region = mx_noise_float(p.mul(REGION_SCALE).add(vec2(13.7, -4.1)))
+    .mul(0.5)
+    .add(0.5);
+  const region2 = mx_noise_float(p.mul(REGION_SCALE * 1.7).add(vec2(-31.2, 8.8)))
+    .mul(0.5)
+    .add(0.5);
+  const rockTint = mix(
+    mix(GRANITE, SANDSTONE, smoothstep(0.45, 0.7, region)),
+    IRONSTONE,
+    smoothstep(0.62, 0.8, region2),
+  );
+  return { bands, region2, rockTint };
+}
+
+/**
  * Rocky hills: bare, banded stone everywhere, with grass (the original palette colour, so the
  * landscape keeps its look from a distance) surviving only on gentle, low ground and in hollows.
  */
@@ -91,21 +115,7 @@ export function createHillMaterial(rock?: RockMaps): THREE.MeshStandardNodeMater
       .mul(0.5)
       .add(0.5);
     const crack = mx_noise_float(positionWorld.mul(0.35)).mul(0.5).add(0.5);
-    const bands = mx_noise_float(vec3(positionWorld.x.mul(0.05), positionWorld.y.mul(2.2), positionWorld.z.mul(0.05)))
-      .mul(0.5)
-      .add(0.5);
-    // The rock type drifts across the zone, so neighbouring groups of hills differ in colour.
-    const region = mx_noise_float(p.mul(REGION_SCALE).add(vec2(13.7, -4.1)))
-      .mul(0.5)
-      .add(0.5);
-    const region2 = mx_noise_float(p.mul(REGION_SCALE * 1.7).add(vec2(-31.2, 8.8)))
-      .mul(0.5)
-      .add(0.5);
-    const rockTint = mix(
-      mix(GRANITE, SANDSTONE, smoothstep(0.45, 0.7, region)),
-      IRONSTONE,
-      smoothstep(0.62, 0.8, region2),
-    );
+    const { bands, region2, rockTint } = rockRegion();
     const stone = rockColour
       ? rockColour
           .mul(mix(vec3(1), rockTint, 0.5))
