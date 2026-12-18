@@ -14,6 +14,7 @@ import {
   vertexColor,
 } from 'three/tsl';
 import { bumpedNormal } from './bump';
+import { type RockMaps, triplanar } from './pbrRock';
 import { SLOPE_START, TERRAIN_MACRO_SCALE, TERRAIN_PATCH_SCALE } from './terrainMaterial';
 
 /** Rock colours (linear): dark weathered stone, lighter grey-brown faces, and pale lichen. */
@@ -36,6 +37,8 @@ export const HILL_BOUNCE = 0.35;
 export const HILL_ROCK_ALTITUDE = [10, 28] as const;
 /** Height (render units) of the fine shader relief; the mesh carries the large shapes (hillDetail.ts). */
 export const HILL_BUMP = 0.4;
+/** Tatami height map relief, as a multiple of HILL_BUMP. */
+const ROCK_HEIGHT = 1.5;
 
 /** Small-scale relief: lumps, gullies and rocky grain, in world space so it never swims. */
 const relief = Fn(() => {
@@ -61,8 +64,11 @@ const relief = Fn(() => {
  * Rocky hills: bare, banded stone everywhere, with grass (the original palette colour, so the
  * landscape keeps its look from a distance) surviving only on gentle, low ground and in hollows.
  */
-export function createHillMaterial(): THREE.MeshStandardNodeMaterial {
+export function createHillMaterial(rock?: RockMaps): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
+  // Optional Tatami rock (?pbr=1): texture colour, relief, roughness and occlusion replace the procedural stone.
+  const rockColour = rock ? triplanar(rock.basecolor).rgb : null;
+  const rockAo = rock ? triplanar(rock.ao).r : null;
   const albedo = Fn(() => {
     const p = positionWorld.xz;
     const base = vertexColor().rgb;
@@ -100,10 +106,15 @@ export function createHillMaterial(): THREE.MeshStandardNodeMaterial {
       IRONSTONE,
       smoothstep(0.62, 0.8, region2),
     );
-    const stone = mix(ROCK_LOW, ROCK_HIGH, mx_noise_float(p.mul(0.4)).mul(0.5).add(0.5).mul(bands.mul(0.6).add(0.4)))
-      .mul(strata.mul(0.5).add(0.7))
-      .mul(crack.mul(0.55).add(0.7))
-      .mul(rockTint);
+    const stone = rockColour
+      ? rockColour
+          .mul(mix(vec3(1), rockTint, 0.5))
+          .mul(bands.mul(0.3).add(0.85))
+          .mul(rockAo!)
+      : mix(ROCK_LOW, ROCK_HIGH, mx_noise_float(p.mul(0.4)).mul(0.5).add(0.5).mul(bands.mul(0.6).add(0.4)))
+          .mul(strata.mul(0.5).add(0.7))
+          .mul(crack.mul(0.55).add(0.7))
+          .mul(rockTint);
     // Lichen and a little of the hill's own colour on the upward faces of the rock.
     const lichen = smoothstep(0.55, 0.8, mx_noise_float(positionWorld.mul(0.9).add(2.2)).mul(0.5).add(0.5)).mul(
       normalWorld.y.max(0),
@@ -127,7 +138,15 @@ export function createHillMaterial(): THREE.MeshStandardNodeMaterial {
     return mix(ground, rock, rockAmt.mul(float(1).sub(plants.mul(0.7))));
   })();
   material.colorNode = albedo;
-  material.normalNode = bumpedNormal(relief());
+  // With Tatami rock, its height map adds the fine ledges and cracks on top of the large procedural relief.
+  material.normalNode = bumpedNormal(
+    rock
+      ? relief()
+          .mul(0.6)
+          .add(triplanar(rock.height).r.mul(HILL_BUMP * ROCK_HEIGHT))
+      : relief(),
+  );
+  if (rock) material.roughnessNode = triplanar(rock.roughness).r;
   // The scene's ambient light is weak, so slopes facing away from the sun would go black: fake some bounce light.
   material.emissiveNode = albedo.mul(HILL_BOUNCE);
   return material;

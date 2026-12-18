@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { chunkBillboards } from './cullMath';
+import { loadRockMaps, pbrRockRequested } from './pbrRock';
 import {
   Fn,
   attribute,
@@ -438,7 +439,7 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, side: THREE.DoubleSide }),
     'flat',
   );
-  const hillMaterial = createHillMaterial();
+  const hillMaterial = createHillMaterial(pbrRockRequested() ? loadRockMaps() : undefined);
   for (const batch of hillCells.values()) addMesh(batch, hillMaterial, 'hills');
   for (const [strip, batch] of terrainBatches) {
     const src = zone.terrain[strip];
