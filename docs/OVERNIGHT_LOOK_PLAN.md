@@ -1,0 +1,83 @@
+# Overnight look upgrade (night of 18–19 Dec 2026)
+
+Goal: lift the world from "1993 remake" to a detailed, modern action-RPG look (the ground, rock and foliage detail of
+recent Diablo / Path of Exile titles, as a quality bar only: no copying their art). The biggest single ask is **what
+grows on the cliffs and on their tops**. Work through the queue below, as many items as fit, best quality first.
+
+## Where and how
+
+- Worktree `C:\BoK16-9HD-tatami`, branch `tatami`. Never `C:\BoK16-9HD` (main, the user's game).
+- Everything new stays behind `?pbr=1`, so the default look is untouched.
+- One commit per item, local only. **Never push, merge, or delete branches.**
+- Gate every commit: `set -o pipefail; npx tsc --noEmit -p . && npm run lint && npx vitest run && npx prettier --check <changed files>`.
+  A piped `| tail` once hid a failing test, so check real exit codes.
+- Nothing from the original game data (or derived from it) goes into commits. Renders under `shots/` are gitignored
+  and stay private. New textures go in `public/materials/<name>/` (generated, OK to commit).
+- Add unit tests for any pure logic (placement rules, masks computed on the CPU, field bakes).
+- Film server: one only, `npx vite --config scripts/film/vite.film.config.ts --port 5191 --strictPort`. HMR is off,
+  so restart it after code changes. Stop it when idle.
+- Shots: `node scripts/film/isoshots.mjs --pbr-only` (ISO high / mid / low at party, start, town) and
+  `shots/one.mjs <spot> <pitch> <dist> <fov> <lift> <out>` (env `Q` adds URL params). Take before/after for each
+  item and keep them in `shots/pbr/night/<item>/`. The first shot after a page load can be stale: render it twice.
+
+## Tools available tonight
+
+- Existing PBR maps in `public/materials/`: cliff_rock, meadow_ground, dirt_road, gravel_road, cobble_road,
+  hedge_leaves, old_wood. Shared helpers in `src/render/pbrRock.ts` (triplanar, groundSample, colourDetail).
+- Procedural TSL (noise, masks, slope/height blends, vertex wind).
+- Blender headless for meshes (`blender --background --python ...`), CC0 kits already in `art/incoming/`.
+- **ComfyUI + Tatami** (`tools/textures/comfy_tatami.py texture|maps`) for new tileable PBR sets. It needs the GPU,
+  and the Basalt model server (port 8080) holds most of the VRAM. Only use ComfyUI if the file
+  `shots/pbr/night/GPU_WINDOW_OK` exists (Hermes creates it once it has confirmed nothing needs Basalt). Then stop Basalt,
+  generate **every** texture you need in one batch, stop ComfyUI, and restart Basalt with
+  `Start-Process C:\Users\user\basalt\basalt-server.cmd -WindowStyle Minimized`. Without the flag, work from the
+  existing maps plus procedural detail.
+- Cheap workers: Antigravity / Gemini Flash for boilerplate and tests (review every diff yourself).
+- **Not tonight:** TreeGen Studio (ProcThreeTree) and Nightglass Afterstrike. Both need new installs from outside
+  repos; they are parked for the user (see the knowledge-base note).
+
+## Decisions: ask Google's Decision model (via Hermes)
+
+Gemini Decision 2 only picks between fixed options, so phrase every taste call as either
+- an **A/B/C choice**: render the candidates side by side on one labelled sheet ("A", "B", "C"); or
+- a **yes/no defect check** on one render ("Is there a dark stripe down the road?", "Do the rocks look like flat
+  grey plastic?", "Are there visible repeating tiles?", "Is anything floating or cut off?").
+
+Protocol (Hermes runs the model on Nunes; the API key never comes to this PC):
+1. Make `shots/pbr/decide/<item-id>/` with `sheet.png` and `request.json`:
+   `{"image": "sheet.png", "questions": [{"id": "pick", "question": "...", "options": ["A", "B", "C"]}]}`.
+2. Hermes collects it, asks the model, and writes `result.json`:
+   `{"answers": [{"id": "pick", "probs": {"A": 0.61, "B": 0.27, "C": 0.12}}]}`.
+3. Take the top option, note the probabilities in the commit message, carry on.
+4. Don't block on it: work on the next item meanwhile. If no `result.json` appears within ~20 minutes, decide
+   yourself and log it as "undecided (no reply)".
+
+Use it for the look choices and for a defect sweep at the end of each item. Defect checks that come back "yes"
+above 0.5 go back on the queue.
+
+## Queue (in order)
+
+1. **Boulders.** The grey rocks in and below the cliffs: cliff_rock maps triplanar, colour matched to the cliff strata,
+   moss and dirt on upward faces, darker contact band where they meet the ground, scale variety.
+2. **Cliff ledges and tops (the user's priority).** Grass, moss, ferns and small shrubs on upward-facing ledges and
+   along the cliff rims; overhanging grass tufts on the edges; scree and fallen stones at the foot; darker damp
+   streaks running down from ledges. Use slope and height masks in the hill shader plus instanced ledge foliage
+   (see `scatter.ts`). Variety by noise so it doesn't read as a stripe.
+3. **Trees and bushes.** Bark material (triplanar, ridged), leaf cards with translucency and colour variation,
+   darker inner canopy, bushes with more mass. Wind sway in TSL (vertex) for trees, bushes and grass: gentle,
+   with gusts that travel across the field.
+4. **Animated ground life.** Grass ripple in gusts, a few drifting leaves or pollen near trees, birds optional.
+   Keep it cheap and subtle.
+5. **Road props (already approved):** fences and hedges near towns (old_wood / hedge_leaves), milestones on highways,
+   small wayside shrines. Give solid ones collision footprints.
+6. **Sunken lanes and verges:** raised earth banks on some country stretches, and fill the verge gaps on the outside of
+   bends.
+7. **River banks and water edges:** wet dark band, reeds, stones.
+8. **Lighting and grading for the ARPG feel:** stronger ambient occlusion, warmer key light with cooler shadows, light
+   fog in the distance, careful contrast. Compare A/B/C via Decision.
+9. **Bridges and signposts:** wood and stone materials.
+
+For each item: before shots → change → after shots → Decision checks → gate → commit → one line in the log below.
+
+## Log (Opus appends one line per item: commit, what changed, Decision result)
+
