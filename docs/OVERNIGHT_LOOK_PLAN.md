@@ -100,3 +100,11 @@ For each item: before shots → change → after shots → Decision checks → g
   in patches and longer tufts hanging over level rims. Kit flowers and ferns cut to an accent. Decision: tiles no 0.61,
   stripe no 0.72, floating no 0.79, lawn no 0.89; streaks "natural?" no 0.86, so streaks were redone (straight, soft);
   re-check filed as 2-ledges-streaks.
+  Streak re-check (2-ledges-streaks): artificial pattern no 0.68, "natural damp streaks" no 0.89. Follow-up: the
+  streaks may be too faint to read; revisit or drop them.
+- **3. Trees and bushes** (this commit, "Trees and bushes from TreeGen"): with ?pbr=1 the kit trees and hill bushes
+  are drawn from nine TreeGen species (Scots pine, Norway spruce, oak, birch, beech, bare oak, hawthorn, hazel,
+  holly; mobile preset, crossed branch cards, 512 WebP textures, 0.06-1.2 MB each) through `tg_*` manifest keys
+  scaled to each kit slot's height. Own TSL material: no metal/AO/vertex colour, matte leaf cards with glow and wind
+  sway driven by TreeGen's `_wind` attribute. Ferns, bush4, grove and the Pixal3D extras keep the kit look (TreeGen's
+  bracken exported as a 4-triangle card). Decision 3-trees filed (better / blobs / floating / glow A-B).

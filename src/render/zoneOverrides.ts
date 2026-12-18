@@ -6,7 +6,9 @@ import { usedSlotImages } from './zoneScene';
 import { isHillModel } from './hillMesh';
 import { SCATTER_MODELS } from './scatter';
 import { ROAD_STONES } from './roadStones';
-import { EXTRA_TREES } from './treeStyle';
+import { EXTRA_TREES, pbrPlantName } from './treeStyle';
+import { pbrRockRequested } from './pbrRock';
+import { useTreeGenMaterials } from './treeGenMaterial';
 import { neededExtraProps } from './extraProps';
 
 export type { ZoneOverridePlan };
@@ -51,18 +53,26 @@ export async function prepareZoneOverrides(zone: ZoneData, overrides?: AssetOver
   const extraNames = overrides && hasTrees ? EXTRA_TREES.filter((n) => overrides.has(n)) : [];
   const decorNames = overrides ? neededExtraProps(zone.items, zone.table, (n) => overrides.has(n), zone.zone) : [];
 
+  const pbr = pbrRockRequested();
+  const has = (n: string) => overrides?.has(n) ?? false;
   const loader = new THREE.TextureLoader();
   await Promise.all([
     ...(overrides
       ? scatterNames.map(async (name) => {
-          const r = await overrides.resolve(name);
-          if (!r.fallback) plan.models.set(name, r.scene);
+          const key = pbr ? pbrPlantName(name, has) : name;
+          const r = await overrides.resolve(key);
+          if (r.fallback) return;
+          if (key !== name) useTreeGenMaterials(r.scene);
+          plan.models.set(name, r.scene);
         })
       : []),
     ...(overrides
       ? [...new Set([...usedNames, ...extraNames, ...decorNames])].map(async (name) => {
-          const r = await overrides.resolve(name);
-          if (!r.fallback) plan.models.set(name, r.scene);
+          const key = pbr ? pbrPlantName(name, has) : name;
+          const r = await overrides.resolve(key);
+          if (r.fallback) return;
+          if (key !== name) useTreeGenMaterials(r.scene);
+          plan.models.set(name, r.scene);
         })
       : []),
     ...usedSlotImages(zone).map(async (index) => {

@@ -5,6 +5,13 @@ import { hash2 } from './grassMath';
 export const isPlantModel = (name: string): boolean => /^(tree\d|grove|fern|bush\d)/.test(name);
 
 /**
+ * With ?pbr=1, trees and bushes are drawn from the TreeGen models (manifest keys `tg_<name>`, scaled to the kit
+ * model's height) wherever the manifest has one; placements still use the original name.
+ */
+export const pbrPlantName = (name: string, has: (n: string) => boolean): string =>
+  has(`tg_${name}`) ? `tg_${name}` : name;
+
+/**
  * Per-zone colour of the foliage (multipliers on the model's own colour), chosen to follow the original
  * tree sprites of the zone (art/reference/Z??/slots-4x): zone 6's sprites are cold blue-grey (the frosty
  * north), zones 5, 7 and 8 darker pines and dark undergrowth; the rest keep the kit's green.

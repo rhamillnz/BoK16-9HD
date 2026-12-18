@@ -167,7 +167,9 @@ export function applyScatterRockMaterial(name: string, meshes: readonly THREE.Me
     for (const mesh of meshes) mesh.material = scatterRockMaterialPbr(rock, false);
   } else if ((SCATTER_BUSHES as readonly string[]).includes(name)) {
     for (const mesh of meshes) {
-      if (!Array.isArray(mesh.material)) mesh.material = foliageMaterial(mesh.material);
+      // TreeGen plants (?pbr=1) glow already; a clone of their node material would also lose its alpha cutout.
+      if (!Array.isArray(mesh.material) && !mesh.material.name.startsWith('tg:'))
+        mesh.material = foliageMaterial(mesh.material);
     }
   }
 }

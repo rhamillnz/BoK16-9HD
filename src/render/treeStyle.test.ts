@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three/webgpu';
-import { TREE_VARIATION, ZONE_FOLIAGE, isPlantModel, styleInstances, treeOverrideName } from './treeStyle';
+import {
+  TREE_VARIATION,
+  ZONE_FOLIAGE,
+  isPlantModel,
+  pbrPlantName,
+  styleInstances,
+  treeOverrideName,
+} from './treeStyle';
 
 const at = (x: number, z: number) => new THREE.Matrix4().makeTranslation(x, 0, z);
 
@@ -68,5 +75,15 @@ describe('treeOverrideName', () => {
     expect(treeOverrideName('grove', 0, 0, all)).toBe('grove');
     const swapped = names.findIndex((n) => n !== 'tree3');
     expect(treeOverrideName('tree3', swapped * 977, swapped * 431, () => false)).toBe('tree3');
+  });
+});
+
+describe('pbrPlantName', () => {
+  it('uses the TreeGen model (tg_<name>) only where the manifest has one', () => {
+    const has = (n: string) => ['tg_tree1', 'tg_bush2'].includes(n);
+    expect(pbrPlantName('tree1', has)).toBe('tg_tree1');
+    expect(pbrPlantName('bush2', has)).toBe('tg_bush2');
+    expect(pbrPlantName('tree7', has)).toBe('tree7');
+    expect(pbrPlantName('fern', has)).toBe('fern');
   });
 });
