@@ -24,7 +24,7 @@ export const WAY_SIGN_LOOK: Record<
   { maps: string; tile: number; detail: number; lift: number; bump: number }
 > = {
   stone: { maps: 'cliff_rock', tile: 2.5, detail: 0.45, lift: 1.6, bump: 0.05 },
-  wood: { maps: 'old_wood', tile: 1.2, detail: 0.5, lift: 1.15, bump: 0.03 },
+  wood: { maps: 'old_wood', tile: 0.6, detail: 0.2, lift: 1.1, bump: 0.015 },
 };
 
 const caches: Record<WaySignKind, WeakMap<THREE.Material, THREE.Material>> = {

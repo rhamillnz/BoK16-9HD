@@ -166,3 +166,7 @@ For each item: before shots → change → after shots → Decision checks → g
 - **9b. Wooden signs** (this commit): sign1 and signpost are wooden boards, so they get the old_wood scan instead of
   rock (the first version matched every sign*); glowing parts (the signpost's lantern) keep their emissive. Checked
   in the film by pointing sign2 at signpost.glb temporarily (not committed). Decision 9-wood filed.
+- **9c. Wooden signs left alone** (this commit): 9-wood said better yes 0.70 but artifact yes 0.94 (the scan's grain
+  striped across the boards, still there at a fifth of the strength), so wooden signs keep the kit material and only
+  the stone markers get the scan. 2-streaks-3: natural no 0.51 / yes 0.49, pattern no 0.86, so the streaks stay (up
+  from no 0.89; no fault found), borderline, logged. Bridges: no bridge models exist in the manifest or code.
