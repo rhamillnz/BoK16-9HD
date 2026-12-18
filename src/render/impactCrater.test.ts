@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CRATER_LIFE, bell, craterFade, ease, gate, gold, inv, sat } from './impactCrater';
+import { CRATER_LIFE, SCORCH_LIFE, bell, craterFade, ease, gate, gold, inv, sat } from './impactCrater';
 
 describe('crater shape functions', () => {
   it('match their GLSL originals at key points', () => {
@@ -30,5 +30,7 @@ describe('crater shape functions', () => {
     expect(craterFade(2)).toBeGreaterThan(0);
     expect(craterFade(2)).toBeLessThan(1);
     expect(craterFade(CRATER_LIFE)).toBe(0);
+    // The scorch outlasts the glow.
+    expect(SCORCH_LIFE).toBeGreaterThan(CRATER_LIFE);
   });
 });

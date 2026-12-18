@@ -28,6 +28,8 @@ import {
 
 /** Seconds from the hit until the decal has faded out completely. */
 export const CRATER_LIFE = 2.48;
+/** Seconds until the scorch under the cracks has faded too. */
+export const SCORCH_LIFE = 3.2;
 /** Decal side in the effect's own units; `size` scales it to the world. */
 const SPAN = 15.6;
 
@@ -71,12 +73,11 @@ export interface ImpactCrater {
 }
 
 /** A crater decal `size` world units across, lying flat; place `mesh` on the ground and call strike(). */
-export function createImpactCrater(size = 6, gain = 1.6): ImpactCrater {
+export function createImpactCrater(size = 8, gain = 1.6): ImpactCrater {
   const hit = uniform(-100);
   const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
   m.polygonOffset = true;
   m.polygonOffsetFactor = -4;
-  m.blending = THREE.AdditiveBlending;
   m.colorNode = Fn(() => {
     const p = uv().sub(0.5).mul(SPAN);
     const r = length(p);
@@ -97,7 +98,7 @@ export function createImpactCrater(size = 6, gain = 1.6): ImpactCrater {
     const bend = sin(ang.mul(4))
       .mul(0.71)
       .add(cos(ang.mul(6)).mul(0.62));
-    const dist = abs(sin(ang.mul(10).add(bend).add(n.mul(1.45)).add(grit.mul(0.67))));
+    const dist = abs(sin(ang.mul(7).add(bend).add(n.mul(3.2)).add(grit.mul(1.4)).add(r.mul(0.35))));
     const cracks = bellN(dist.mul(16)).add(bellN(dist.mul(3.57)).mul(0.12));
     const inside = abs(n.sub(0.45));
     const heat = cracks
@@ -120,7 +121,16 @@ export function createImpactCrater(size = 6, gain = 1.6): ImpactCrater {
       .mul(invN(edge, edge.add(0.39), r))
       .mul(invN(1.68, CRATER_LIFE, h));
     const a = clamp(leading.mul(ring.add(invN(1.1, 3.41, r).mul(0.64))).add(alpha), 0, 1);
-    return vec4(c.mul(a), a);
+    // A scorched, broken bowl under the cracks (BaK addition): the ground goes dark where the blow landed, and the
+    // scorch lingers a little after the glow has cooled.
+    const scorch = impact
+      .mul(invN(edge.sub(0.9), edge.add(0.5), r.add(grit.sub(0.5).mul(1.6))))
+      .mul(invN(1.9, SCORCH_LIFE, h))
+      .mul(0.85);
+    const base = vec3(0.035, 0.026, 0.02).mul(grit.mul(0.8).add(0.6));
+    const glowAmt = clamp(heat.add(ring.mul(leading)), 0, 1);
+    const cover = clamp(scorch.add(a.mul(glowAmt)), 0, 1);
+    return vec4(base.mul(float(1).sub(glowAmt)).add(c), cover);
   })();
   const geometry = new THREE.PlaneGeometry(size, size);
   geometry.rotateX(-Math.PI / 2);

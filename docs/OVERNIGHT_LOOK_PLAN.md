@@ -174,3 +174,6 @@ For each item: before shots → change → after shots → Decision checks → g
   (`impactCrater.ts`, credited, MIT): radial cracks glow gold, a ring runs ahead, everything cools by 2.5 s. Not yet
   hooked to any game event; shown in the film through a test script (the film API gains `groundAt` for that).
   Decision 10-crater filed.
+- **10b. Crater rework** (this commit): 10-crater said better no 0.79 (artifact no 0.77): it read as a firework. Now
+  a dark scorch under the cracks that outlasts the glow, fewer and more irregular branching cracks, 8 units across,
+  normal blending. Re-check 10-crater-2 filed.
