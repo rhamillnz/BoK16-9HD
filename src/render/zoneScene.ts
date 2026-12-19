@@ -9,6 +9,7 @@ import { buildYardGeometry, createYardMaterial, placedFootprints } from './build
 import { CHIMNEY_TOPS, createChimneySmoke, smokingChimneys } from './chimneySmoke';
 import { buildLitterGeometry, createLitterMaterial, hasLitter, litterSpots } from './treeLitter';
 import { type FireflySite, createFireflies } from './fireflies';
+import { createButterflies } from './butterflies';
 import { CAVE_DUST, createWindDust } from './windDust';
 import { BUILDING_MODELS } from './buildingMaterial';
 import {
@@ -610,7 +611,7 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
       }
     }
   }
-  // Fireflies round the trees and along the river banks after dusk (new look, green zones).
+  // Fireflies round the trees and along the river banks after dusk (new look, green zones)...
   if (pbr && !barren) {
     const heights = buildHeightField(collectTerrainTriangles(zone));
     const groundAt = (x: number, z: number) => heights.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE;
@@ -633,6 +634,9 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
       group.add(flies);
       drawCalls++;
     }
+    // ...and butterflies fluttering round the party by day.
+    group.add(createButterflies());
+    drawCalls++;
   }
   // Dust blowing over barren ground (new look), in the ground's own colour.
   if (pbr && barren && groundStrip) {
