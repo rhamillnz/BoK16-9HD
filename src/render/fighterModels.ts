@@ -114,12 +114,31 @@ function gltfLoader(): GLTFLoader {
  */
 export const FIGURE_BOUNCE = 0.3;
 
+/** Share of the daytime fill left at night, and underground (where the torch does the lighting). */
+export const FIGURE_FILL_NIGHT = 0.2;
+export const FIGURE_FILL_UNDERGROUND = 0.5;
+
+const filled = new Set<THREE.MeshStandardMaterial>();
+
 /** Gives a figure material the {@link FIGURE_BOUNCE} fill, unless it already glows (eyes, magic). */
 export function figureFill(m: THREE.Material): void {
   const s = m as THREE.MeshStandardMaterial;
   if (!s.isMeshStandardMaterial || s.emissive.getHex() !== 0 || s.emissiveMap) return;
   s.emissive.copy(s.color).multiplyScalar(FIGURE_BOUNCE * (1 - 0.7 * s.metalness));
   s.emissiveMap = s.map;
+  filled.add(s);
+}
+
+/** How strong the figure fill is: full by day, fading to {@link FIGURE_FILL_NIGHT} at night, less underground. */
+export function figureFillLevel(sunVis: number, underground: boolean): number {
+  const day = FIGURE_FILL_NIGHT + (1 - FIGURE_FILL_NIGHT) * Math.min(1, Math.max(0, sunVis));
+  return underground ? day * FIGURE_FILL_UNDERGROUND : day;
+}
+
+/** Sets every filled figure material to the fill for the current light; call each frame. */
+export function updateFigureFill(sunVis: number, underground: boolean): void {
+  const k = figureFillLevel(sunVis, underground);
+  for (const m of filled) m.emissiveIntensity = k;
 }
 
 export function loadPartyModel(name: string, baseUrl = '/models/party/'): Promise<GLTF | undefined> {

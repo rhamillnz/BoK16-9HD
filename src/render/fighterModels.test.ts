@@ -6,6 +6,9 @@ import {
   creatureModelName,
   FIGURE_BOUNCE,
   figureFill,
+  figureFillLevel,
+  FIGURE_FILL_NIGHT,
+  FIGURE_FILL_UNDERGROUND,
   headingTowards,
   modelHeight,
   namedModelName,
@@ -77,5 +80,13 @@ describe('figureFill (new look)', () => {
     expect(cloth.emissive.r).toBeCloseTo(cloth.color.r * FIGURE_BOUNCE);
     expect(blade.emissive.r).toBeCloseTo(blade.color.r * FIGURE_BOUNCE * 0.3);
     expect(eye.emissive.getHex()).toBe(0xff8000);
+  });
+});
+
+describe('figureFillLevel', () => {
+  it('is full by day, low at night and halved underground', () => {
+    expect(figureFillLevel(1, false)).toBe(1);
+    expect(figureFillLevel(0, false)).toBeCloseTo(FIGURE_FILL_NIGHT);
+    expect(figureFillLevel(1, true)).toBeCloseTo(FIGURE_FILL_UNDERGROUND);
   });
 });

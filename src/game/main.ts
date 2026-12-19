@@ -31,6 +31,8 @@ import { actorCharacter, loadPartyPortraits, withPartyHeads } from '../ui/partyP
 import { clothingColors } from './npcLook';
 import { roadEdgePoints } from '../render/grassGround';
 import { Weather } from '../render/weather';
+import { updateFigureFill } from '../render/fighterModels';
+import { skyLight } from '../render/skyUniforms';
 import { parseWeatherParam, WEATHER_KINDS, type WeatherKind } from '../render/weatherPlan';
 import { TICKS_PER_DAY, hourOfDay } from './state';
 import { isUndergroundZone } from '../world/underground';
@@ -1034,6 +1036,8 @@ renderer.setAnimationLoop(() => {
   weather.update(dt);
   // Mist veils the sun too, a little less than cloud.
   sky.setOvercast(Math.max(weather.overcast, weather.amounts.mist * 0.75));
+  // Figures' fill light follows the daylight (fighterModels.ts).
+  updateFigureFill(skyLight.sunVis.value, isUndergroundZone(zoneHost.current.zone));
   ambience.update(weather.amounts, isUndergroundZone(zoneHost.current.zone));
   tickPerf(camera, dt);
   sky.followShadow(camera.position.x, camera.position.y, camera.position.z);
