@@ -41,7 +41,8 @@ export function buildingFamily(name: string): BuildingFamily | undefined {
   if (/^(MI_UnevenBrick|MI_RockTrim|stone_dark)\b/.test(name)) return 'fieldstone';
   if (/^ashlar\b/.test(name)) return 'ashlar';
   if (/^MI_RoundTiles/.test(name)) return 'roof';
-  if (/^(MI_WoodTrim|plank_dark|boards)/.test(name)) return 'wood';
+  // Timber, and the kit's wooden furniture trim sheet and trough (its metal fittings keep their own colour).
+  if (/^(MI_WoodTrim|plank_dark|boards|MI_Trim_Furniture|trough)/.test(name)) return 'wood';
   return undefined;
 }
 
@@ -210,6 +211,9 @@ export function useBuildingMaterials(scene: THREE.Object3D): void {
 }
 
 /** The kit models that are town buildings (their files sit in public/models/buildings). */
+/** Wooden kit props in and around the towns that take the building scans too: the old fence, trough, box and chest. */
+export const KIT_PROP_MODELS: ReadonlySet<string> = new Set(['fence', 'trough', 'box', 'chest_nl']);
+
 export const BUILDING_MODELS: ReadonlySet<string> = new Set([
   'blcksmth',
   'church',

@@ -14,9 +14,11 @@ describe('building materials', () => {
         'MI_RoundTiles_fine',
         'MI_WoodTrim_Wear.001',
         'plank_dark',
+        'MI_Trim_Furniture.002',
+        'trough',
       ].map(buildingFamily),
-    ).toEqual(['plaster', 'fieldstone', 'brick', 'fieldstone', 'ashlar', 'roof', 'wood', 'wood']);
-    for (const n of ['MI_WindowGlass', 'MI_MetalOrnaments', 'MI_Trim_Furniture', 'marble', 'iron', 'innsign1'])
+    ).toEqual(['plaster', 'fieldstone', 'brick', 'fieldstone', 'ashlar', 'roof', 'wood', 'wood', 'wood', 'wood']);
+    for (const n of ['MI_WindowGlass', 'MI_MetalOrnaments', 'MI_Trim_Metal', 'marble', 'iron', 'innsign1'])
       expect(buildingFamily(n)).toBeUndefined();
   });
 

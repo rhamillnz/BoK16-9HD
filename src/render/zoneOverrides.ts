@@ -11,7 +11,7 @@ import { ROAD_STONES } from './roadStones';
 import { EXTRA_TREES, pbrPlantName } from './treeStyle';
 import { pbrRockRequested } from './pbrRock';
 import { useTreeGenMaterials } from './treeGenMaterial';
-import { BUILDING_MODELS, useBuildingMaterials } from './buildingMaterial';
+import { BUILDING_MODELS, KIT_PROP_MODELS, useBuildingMaterials } from './buildingMaterial';
 import { isCrystalModel, useCrystalMaterials } from './crystalMaterial';
 import { useWaySignMaterials, waySignKind } from './waySignMaterial';
 import { neededExtraProps } from './extraProps';
@@ -87,7 +87,7 @@ export async function prepareZoneOverrides(zone: ZoneData, overrides?: AssetOver
           const sign = pbr ? waySignKind(name) : undefined;
           if (sign) useWaySignMaterials(r.scene, sign);
           // Town buildings: scanned plaster, brick and stone, toned-down roofs and timber.
-          if (pbr && BUILDING_MODELS.has(name)) useBuildingMaterials(r.scene);
+          if (pbr && (BUILDING_MODELS.has(name) || KIT_PROP_MODELS.has(name))) useBuildingMaterials(r.scene);
           if (pbr && isCrystalModel(name)) useCrystalMaterials(r.scene);
           plan.models.set(name, r.scene);
         })
