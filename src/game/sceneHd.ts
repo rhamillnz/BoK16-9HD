@@ -65,6 +65,16 @@ export const REMAKE_SCENES: ReadonlySet<string> = new Set([
   '0095ebb8', // GDS12A, burned ruins
   'd7380536', // GDS40C, woman in a black gown
   '5f74f42e', // GDS40I, waterfall
+  '9fd494ba', // GDS70A, temple emblem
+  'd0beb3b4', // GDS70B, temple emblem
+  '3e8fe34e', // GDS70C, temple emblem
+  'ba080550', // GDS70D, temple emblem
+  'b3dcfa27', // GDS70E, temple emblem
+  'b5a8e1b9', // GDS70F, temple emblem
+  'b35be0e3', // GDS70G, temple emblem
+  '54fa707d', // GDS70H, temple emblem
+  'a5b66fbc', // GDS70I, temple emblem
+  '323a0a5a', // GDS70J, temple emblem
 ]);
 
 export const remakeSceneUrl = (hash: string): string => `/scenes/${hash}.png`;

@@ -129,6 +129,8 @@ STILLS = {
 }
 # Share by which a master is moved toward the original's colours (the night redraw came out bright and harsh).
 MATCH = {"GDS1D": 0.6}
+# The style-only redraws of the shops and taverns came out cold and daylit: half way back to the originals' warmth.
+MATCH.update({g: 0.5 for g in STILLS if g[:4] in ("GDS5", "GDS6") and len(g) == 6})
 
 
 def toward(img: Image.Image, orig: Image.Image, k: float) -> Image.Image:
@@ -159,6 +161,9 @@ def main() -> None:
             orig = Image.open(args.scenes / f"{h}.png").convert("RGB").crop((15, 11, 304, 112))
             pic = toward(pic, orig, MATCH[gds])
         win = old_school(pic, 2, 56)
+        over = (ROOT / "art" / "scenes" / master).with_name(Path(master).stem + "_over.png")
+        if over.exists():  # detail the palette pass would lose, laid on after it
+            win = Image.alpha_composite(win.convert("RGBA"), Image.open(over).resize(win.size, Image.LANCZOS)).convert("RGB")
         canvas = Image.new("RGB", (CANVAS_W, CANVAS_H), (0, 0, 0))
         ImageDraw.Draw(canvas).rectangle(
             (WIN_X - 4, WIN_Y - 4, WIN_X + WIN_W + 3, WIN_Y + WIN_H + 3), outline=BORDER_COLOR, width=4
