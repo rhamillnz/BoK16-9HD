@@ -20,7 +20,12 @@ import {
   vec3,
 } from 'three/tsl';
 import { bumpedNormal } from './bump';
+import { type ShoreNode, shoreDist } from './shoreField';
 import { skyLight } from './skyUniforms';
+
+/** New look: silty shallows over the river bed and the foam where water laps the bank (linear). */
+const SHALLOW_SILT = vec3(0.07, 0.075, 0.045);
+const FOAM = vec3(0.55, 0.57, 0.55);
 
 /** Ripple height (render units): small, the water is calm river water. */
 const RIPPLE = 0.05;
@@ -30,9 +35,17 @@ const RIPPLE = 0.05;
  * the current sky (stronger at grazing angles, Fresnel) and catch the sun as a glint. All
  * procedural (TSL); the sky colours come from skyUniforms.ts, so dawn, dusk and night show in it.
  */
-export function createWaterMaterial(map: THREE.Texture): THREE.MeshStandardNodeMaterial {
+export function createWaterMaterial(map: THREE.Texture, shore?: ShoreNode): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.18, metalness: 0, side: THREE.DoubleSide });
   const p = positionWorld.xz;
+  // New look: distance from the bank (0 at the shore), wobbled so shallows and foam never run ruler-straight.
+  const fromShore = shore
+    ? shoreDist(shore)
+        .add(mx_noise_float(p.mul(0.35).add(3.7)).mul(0.6))
+        .add(mx_noise_float(p.mul(1.6)).mul(0.15))
+    : null;
+  /** 1 in the shallows by the bank, 0 in the channel. */
+  const shallow = fromShore ? float(1).sub(smoothstep(0.6, 4.5, fromShore)) : float(0);
 
   // Two ripple layers drifting in different directions, plus a slow swell.
   const ripples = Fn(() => {
@@ -44,7 +57,8 @@ export function createWaterMaterial(map: THREE.Texture): THREE.MeshStandardNodeM
         .add(13.3),
     );
     const swell = mx_noise_float(p.mul(0.2).add(vec2(time.mul(0.03), 0)));
-    return a.mul(0.5).add(b.mul(0.3)).add(swell.mul(0.6)).mul(RIPPLE);
+    // Choppier along the bank, where the current meets the shore.
+    return a.mul(0.5).add(b.mul(0.3)).add(swell.mul(0.6)).mul(RIPPLE).mul(shallow.mul(0.6).add(1));
   })();
   const normal = bumpedNormal(ripples);
   material.normalNode = normal;
@@ -52,7 +66,21 @@ export function createWaterMaterial(map: THREE.Texture): THREE.MeshStandardNodeM
   // Original river colour, averaged (coarse mip), darkened into deep water.
   const orig = texture(map, uv()).level(float(6)).rgb;
   const deep = mix(vec3(0.01, 0.035, 0.05), orig.mul(0.35), 0.5);
-  material.colorNode = deep;
+  if (fromShore) {
+    // Silty, greener shallows over the river bed, and a broken line of foam where the water laps the bank.
+    const silt = mix(SHALLOW_SILT, SHALLOW_SILT.mul(0.6), mx_noise_float(p.mul(0.8).add(1.3)).mul(0.5).add(0.5));
+    const lap = mx_noise_float(p.mul(2.2).add(vec2(time.mul(0.25), time.mul(-0.18))))
+      .mul(0.5)
+      .add(0.5);
+    // Past the bank's wet mud (which overlaps the water by 0.4), a band of lapping foam about a unit wide.
+    const foam = smoothstep(0.3, 0.55, fromShore)
+      .mul(float(1).sub(smoothstep(0.8, 1.5, fromShore)))
+      .mul(smoothstep(0.4, 0.7, lap));
+    material.colorNode = mix(mix(deep, silt, shallow.mul(0.75)), FOAM, foam.mul(0.6));
+    material.roughnessNode = mix(float(0.18), float(0.6), foam);
+  } else {
+    material.colorNode = deep;
+  }
 
   // Sky reflection and sun glint, added as light the water gives back (the scene has no env map).
   material.emissiveNode = Fn(() => {
@@ -84,7 +112,11 @@ export function createWaterMaterial(map: THREE.Texture): THREE.MeshStandardNodeM
     const glint = pow(max(dot(r, skyLight.sunDir), 0), 220)
       .mul(skyLight.sunVis)
       .mul(6);
-    return skyColour.mul(fresnel.mul(0.9).add(0.08)).add(skyLight.sunColor.mul(glint));
+    // Shallows show the bed through the surface, so they mirror the sky a little less.
+    return skyColour
+      .mul(fresnel.mul(0.9).add(0.08))
+      .mul(float(1).sub(shallow.mul(0.6)))
+      .add(skyLight.sunColor.mul(glint));
   })();
   return material;
 }

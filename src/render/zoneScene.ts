@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { chunkBillboards } from './cullMath';
 import { type PbrMaps, loadRockMaps, pbrRockRequested } from './pbrRock';
 import { createSlotMaterial } from './slotMaterial';
+import { buildShoreField, shoreTexture } from './shoreField';
 import {
   Fn,
   attribute,
@@ -502,6 +503,10 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     }
   }
   for (const batch of hillCells.values()) addMesh(batch, hillMaterial, 'hills');
+  // Distance from the river bank (the new look's shallows and foam).
+  const shoreEdges = pbr ? riverOutline(terrainBatches.get(Terrain.River)?.positions ?? []) : [];
+  const shoreField = shoreEdges.length ? buildShoreField(shoreEdges) : undefined;
+  const shore = shoreField ? { field: shoreField, texture: shoreTexture(shoreField) } : undefined;
   for (const [strip, batch] of terrainBatches) {
     const src = zone.terrain[strip];
     if (!src) continue;
@@ -524,7 +529,7 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
                 cliffFoot && screeMaps ? { field: cliffFoot, scree: screeMaps } : undefined,
               )
             : strip === Terrain.River
-              ? createWaterMaterial(map)
+              ? createWaterMaterial(map, shore)
               : bareScans && BARE_SCAN[strip]
                 ? createScanTerrainMaterial(map, strip, bareScans[BARE_SCAN[strip]!.maps], BARE_SCAN[strip]!.tile)
                 : createTerrainMaterial(map, strip);
