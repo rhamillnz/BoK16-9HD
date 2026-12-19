@@ -9,12 +9,16 @@ import { createBillboards } from './zoneScene';
 import { creatureModelName, FighterActor, loadPartyModel, partyModelName } from './fighterModels';
 import { FLIGHT, RELEASE, SpellFx } from './spellFx';
 import { spellLook } from './spellLooks';
+import { float, smoothstep, uv, vertexColor } from 'three/tsl';
+import { pbrRockRequested } from './pbrRock';
 
 const WORLD_SCALE = 100;
 /** Lift of the grid overlay above the ground, in BaK units. */
 const OVERLAY_LIFT = 6;
 /** Gap left between neighbouring overlay cells, as a fraction of the cell. */
 const CELL_INSET = 0.04;
+/** New look: share of a cell's colour left inside its rim. */
+const CELL_FILL = 0.4;
 /** Marker billboard size when no original sprite is available, in BaK units. */
 const MARKER_SIZE = { width: 200, height: 320 };
 
@@ -122,6 +126,7 @@ export class CombatView {
     this.group.name = 'combat';
     const { cols, rows } = o;
     const positions = new Float32Array(cols * rows * 4 * 3);
+    const cellUv = new Float32Array(cols * rows * 4 * 2);
     this.colors = new Float32Array(cols * rows * 4 * 4);
     const indices: number[] = [];
     for (let y = 0; y < rows; y++) {
@@ -137,6 +142,7 @@ export class CombatView {
           const w = gridPointToWorld(o.party, o.heading, gx, gy);
           const v = toRender(w.x, o.getHeight(w.x, w.y) + OVERLAY_LIFT, w.y);
           positions.set([v.x, v.y, v.z], (cell * 4 + k) * 3);
+          cellUv.set([k === 1 || k === 2 ? 1 : 0, k >= 2 ? 1 : 0], (cell * 4 + k) * 2);
         });
         const b = cell * 4;
         indices.push(b, b + 1, b + 2, b, b + 2, b + 3);
@@ -146,6 +152,7 @@ export class CombatView {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     this.colorAttr = new THREE.BufferAttribute(this.colors, 4);
     this.geometry.setAttribute('color', this.colorAttr);
+    this.geometry.setAttribute('uv', new THREE.BufferAttribute(cellUv, 2));
     this.geometry.setIndex(indices);
     this.material = new THREE.MeshBasicNodeMaterial({
       vertexColors: true,
@@ -153,6 +160,16 @@ export class CombatView {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    if (pbrRockRequested()) {
+      // New look: each cell a soft frame (full colour at the rim, the inside at CELL_FILL, slightly rounded corners)
+      // so the ground shows through instead of a sheet of flat tiles.
+      const d = uv().sub(0.5).abs().mul(2); // 0 at the centre, 1 at the edge
+      const edge = d.x.max(d.y).add(d.x.mul(d.y).pow(float(6)).mul(0.08));
+      const rim = smoothstep(0.72, 0.9, edge).mul(float(1).sub(smoothstep(0.96, 1, edge)));
+      const inside = float(1).sub(smoothstep(0.9, 1, edge));
+      this.material.colorNode = vertexColor().rgb;
+      this.material.opacityNode = vertexColor().a.mul(inside.mul(CELL_FILL).add(rim.mul(1 - CELL_FILL)));
+    }
     const overlay = new THREE.Mesh(this.geometry, this.material);
     overlay.frustumCulled = false;
     overlay.renderOrder = 2;
