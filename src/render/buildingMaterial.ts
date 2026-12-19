@@ -1,13 +1,30 @@
 import * as THREE from 'three/webgpu';
-import { color, float, luminance, mix, texture, uv, vec2, vec3 } from 'three/tsl';
+import {
+  color,
+  float,
+  floor,
+  fract,
+  luminance,
+  mix,
+  positionWorld,
+  sin,
+  smoothstep,
+  step,
+  texture,
+  time,
+  uv,
+  vec2,
+  vec3,
+} from 'three/tsl';
 import { bumpedNormal } from './bump';
 import { colourDetail, loadRockMaps, triplanar } from './pbrRock';
+import { skyLight } from './skyUniforms';
 
 /**
  * Town buildings (?pbr=1). The kit's walls are painted in a bright, cartoon style. Plaster, brick and stone walls get
  * a generated scan of their material laid on in world space instead. Roof tiles and timber keep the kit's own texture
  * for its layout (rows of tiles, planks cut to the trim), toned down, with the scan's colour detail, roughness and a
- * fine bump over it. Glass, metal, signs and furniture are left as they are.
+ * fine bump over it. Window glass glows with lamplight after dusk. Metal, signs and furniture are left as they are.
  */
 
 export type BuildingFamily = 'plaster' | 'brick' | 'fieldstone' | 'ashlar' | 'roof' | 'wood';
@@ -81,6 +98,39 @@ function buildingMaterial(src: THREE.MeshStandardMaterial, family: BuildingFamil
   return m;
 }
 
+/** Lamplight behind the windows (linear, before bloom), the share of windows lit, and the size of one window cell. */
+export const WINDOW_GLOW = new THREE.Color(1.0, 0.52, 0.2);
+export const WINDOW_GLOW_STRENGTH = 1.6;
+export const WINDOWS_LIT = 0.65;
+const WINDOW_CELL = 1.6;
+
+export function isWindowGlass(name: string): boolean {
+  return /^MI_WindowGlass\b/.test(name);
+}
+
+/**
+ * Window glass: the kit's glass, glossy, by day; after dusk most windows glow with lamplight, each its own steady
+ * brightness and a faint flicker (hashed from a world-space cell, so a window's panes agree and it never changes).
+ */
+function windowMaterial(src: THREE.MeshStandardMaterial): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial({ name: `building:window:${src.name}`, metalness: 0, roughness: 0.15 });
+  m.colorNode = src.map ? texture(src.map, uv()).rgb.mul(color(src.color)) : color(src.color);
+  const cell = floor(positionWorld.div(WINDOW_CELL));
+  const hash = fract(sin(cell.x.mul(127.1).add(cell.y.mul(311.7)).add(cell.z.mul(74.7))).mul(43758.5453));
+  const lit = step(float(1 - WINDOWS_LIT), hash);
+  const flicker = sin(time.mul(hash.mul(3).add(2)).add(hash.mul(40)))
+    .mul(0.06)
+    .add(0.94);
+  const night = float(1).sub(smoothstep(0.15, 0.6, skyLight.sunVis));
+  m.emissiveNode = color(WINDOW_GLOW)
+    .mul(WINDOW_GLOW_STRENGTH)
+    .mul(night)
+    .mul(lit)
+    .mul(hash.mul(0.5).add(0.6))
+    .mul(flicker);
+  return m;
+}
+
 /** Swaps a building scene's wall, roof and timber materials for scan-based ones (shared per source material). */
 export function useBuildingMaterials(scene: THREE.Object3D): void {
   scene.traverse((o) => {
@@ -88,6 +138,11 @@ export function useBuildingMaterials(scene: THREE.Object3D): void {
     if (!mesh.isMesh) return;
     const swap = (mat: THREE.Material) => {
       if (!(mat instanceof THREE.MeshStandardMaterial)) return mat;
+      if (isWindowGlass(mat.name)) {
+        let glass = cache.get(mat);
+        if (!glass) cache.set(mat, (glass = windowMaterial(mat)));
+        return glass;
+      }
       const family = buildingFamily(mat.name);
       if (!family) return mat;
       let out = cache.get(mat);

@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BUILDING_MODELS, buildingFamily } from './buildingMaterial';
+import { BUILDING_MODELS, buildingFamily, isWindowGlass } from './buildingMaterial';
 
 describe('building materials', () => {
   it('sorts the kit materials into families and leaves the rest alone', () => {
@@ -23,5 +23,11 @@ describe('building materials', () => {
   it('names every building model in public/models/buildings', () => {
     const files = readdirSync('public/models/buildings').map((f) => f.replace(/\.glb$/, ''));
     expect([...BUILDING_MODELS].sort()).toEqual(files.sort());
+  });
+  it('picks out window glass, which is not a wall family', () => {
+    expect(isWindowGlass('MI_WindowGlass')).toBe(true);
+    expect(isWindowGlass('MI_WindowGlass.001')).toBe(true);
+    expect(isWindowGlass('MI_WoodTrim')).toBe(false);
+    expect(buildingFamily('MI_WindowGlass')).toBeUndefined();
   });
 });
