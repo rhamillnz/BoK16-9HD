@@ -67,6 +67,8 @@ const LIGHT_DISTANCE = 500;
 /** Half-size of the shadow frustum in world units (~4 000 game units each way) and its map size. */
 export const SHADOW_EXTENT = 40;
 export const SHADOW_MAP_SIZE = 2048;
+/** Share of the shadow strength cloud or mist takes away at full cover. */
+export const OVERCAST_SHADOW_FADE = 0.65;
 
 /** Angular radius of the sun/moon discs in radians (exaggerated for readability). */
 const SUN_RADIUS = 0.035;
@@ -101,8 +103,11 @@ export function createSky(scene: THREE.Scene): Sky {
   let shadowsWanted = true;
   let baseKeyIntensity = 1;
   let overcast = 0;
+  let shadowsShown = true;
   const applyKey = () => {
     key.intensity = baseKeyIntensity * (1 - 0.5 * overcast);
+    // Cloud and mist scatter the sun: shadows fade to a third of their strength under full cover.
+    key.shadow.intensity = shadowsShown ? 1 - OVERCAST_SHADOW_FADE * overcast : 0;
   };
 
   // Sun shadows: an orthographic frustum that follows the party, snapped to shadow-map texels so
@@ -274,7 +279,8 @@ export function createSky(scene: THREE.Scene): Sky {
    * then crashes on a null map ("reading 'depthTexture'") when it starts again. Off = no strength, map not redrawn.
    */
   const showShadows = (on: boolean) => {
-    key.shadow.intensity = on ? 1 : 0;
+    shadowsShown = on;
+    key.shadow.intensity = on ? 1 - OVERCAST_SHADOW_FADE * overcast : 0;
     key.shadow.autoUpdate = on;
   };
 

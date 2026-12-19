@@ -1032,7 +1032,8 @@ renderer.setAnimationLoop(() => {
     isUndergroundZone(zoneHost.current.zone),
   );
   weather.update(dt);
-  sky.setOvercast(weather.overcast);
+  // Mist veils the sun too, a little less than cloud.
+  sky.setOvercast(Math.max(weather.overcast, weather.amounts.mist * 0.75));
   ambience.update(weather.amounts, isUndergroundZone(zoneHost.current.zone));
   tickPerf(camera, dt);
   sky.followShadow(camera.position.x, camera.position.y, camera.position.z);
