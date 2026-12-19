@@ -21,6 +21,9 @@ TEXTURE, OUT = args[0], args[1]
 
 MOSS = (0.42, 0.5, 0.2, 1.0)
 WOOD = (1.0, 1.0, 1.0, 1.0)
+# Stumps: dark weathered bark on the sides, a paler ochre saw cut on top.
+BARK = (0.34, 0.31, 0.27, 1.0)
+CUT = (0.68, 0.58, 0.44, 1.0)
 
 
 def clear():
@@ -58,6 +61,24 @@ def moss(obj, seed, up=0.25):
             n = poly.normal.z + noise.noise(v.co * 2.2 + off) * 0.45
             t = max(0.0, min(1.0, (n - up) / 0.35))
             layer.data[li].color = tuple(WOOD[i] + (MOSS[i] - WOOD[i]) * t for i in range(4))
+
+
+def stump_colours(obj, seed, height):
+    """Bark sides with moss creeping up from the ground, and a bare saw cut on top."""
+    mesh = obj.data
+    layer = mesh.color_attributes.new("Color", "BYTE_COLOR", "CORNER")
+    off = mathutils.Vector((seed * 3.1, seed * 5.3, seed * 1.7))
+    low = min(v.co.z for v in mesh.vertices)
+    for poly in mesh.polygons:
+        for li in poly.loop_indices:
+            v = mesh.vertices[mesh.loops[li].vertex_index]
+            if poly.normal.z > 0.8:
+                c = CUT
+            else:
+                h = (v.co.z - low) / height
+                t = max(0.0, min(1.0, (0.45 - h + noise.noise(v.co * 3 + off) * 0.25) / 0.3))
+                c = tuple(BARK[i] + (MOSS[i] - BARK[i]) * t for i in range(4))
+            layer.data[li].color = c
 
 
 def finish(obj, name, ratio):
@@ -143,7 +164,7 @@ def stump(name, radius, height, seed, ratio):
     low = min(v.co.z for v in obj.data.vertices)
     for v in obj.data.vertices:
         v.co.z -= low + 0.04
-    moss(obj, seed, up=0.5)
+    stump_colours(obj, seed, height)
     return finish(obj, name, ratio)
 
 
