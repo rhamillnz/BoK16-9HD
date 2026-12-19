@@ -14,7 +14,24 @@ export const DUST_MOTES = 1600;
 const BOX = 36;
 const SPEED = 4.5;
 
-export function createWindDust(tint: THREE.Color, count = DUST_MOTES): THREE.InstancedMesh {
+/** How the motes move: blown along the ground (default) or floating slowly through still air (caves). */
+export interface DustStyle {
+  count?: number;
+  /** Mean drift speed, render units/s. */
+  speed?: number;
+  /** Height band the grit spreads over above the ground. */
+  lift?: number;
+  /** Whether some motes are soft wisps of haze (out in the open) or all are fine grit. */
+  wisps?: boolean;
+}
+
+/** Slow motes hanging in the still air underground. */
+export const CAVE_DUST: DustStyle = { count: 900, speed: 0.25, lift: 2.6, wisps: false };
+
+export function createWindDust(
+  tint: THREE.Color,
+  { count = DUST_MOTES, speed: drift = SPEED, lift = 0.9, wisps = true }: DustStyle = {},
+): THREE.InstancedMesh {
   const seeds = new Float32Array(count * 4);
   let s = 1;
   const rnd = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
@@ -22,7 +39,7 @@ export function createWindDust(tint: THREE.Color, count = DUST_MOTES): THREE.Ins
   const k = instancedBufferAttribute<'vec4'>(new THREE.InstancedBufferAttribute(seeds, 4), 'vec4');
   const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false });
   const span = float(BOX * 2);
-  const speed = k.w.mul(0.6).add(0.7).mul(SPEED);
+  const speed = k.w.mul(0.6).add(0.7).mul(drift);
   // Each mote's place in the box, carried downwind and wrapped round the camera.
   const along = time.mul(speed);
   const local = vec3(
@@ -33,9 +50,9 @@ export function createWindDust(tint: THREE.Color, count = DUST_MOTES): THREE.Ins
   const x = cameraPosition.x.add(local.x);
   const z = cameraPosition.z.add(local.z);
   // Skimming the ground: grit near the soil, a few wisps higher, bobbing on gusts.
-  const wisp = smoothstep(0.82, 0.9, k.z);
+  const wisp = wisps ? smoothstep(0.82, 0.9, k.z) : float(0);
   const height = k.z
-    .mul(0.9)
+    .mul(lift)
     .add(wisp.mul(1.2))
     .add(sin(time.mul(1.3).add(k.x.mul(40))).mul(0.15));
   m.positionNode = vec3(x, cameraPosition.y.sub(1.6).add(height), z);

@@ -9,7 +9,7 @@ import { buildYardGeometry, createYardMaterial, placedFootprints } from './build
 import { CHIMNEY_TOPS, createChimneySmoke, smokingChimneys } from './chimneySmoke';
 import { buildLitterGeometry, createLitterMaterial, hasLitter, litterSpots } from './treeLitter';
 import { type FireflySite, createFireflies } from './fireflies';
-import { createWindDust } from './windDust';
+import { CAVE_DUST, createWindDust } from './windDust';
 import { BUILDING_MODELS } from './buildingMaterial';
 import {
   Fn,
@@ -637,6 +637,11 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   // Dust blowing over barren ground (new look), in the ground's own colour.
   if (pbr && barren && groundStrip) {
     group.add(createWindDust(groundTint(toRGBA(groundStrip, palette)).multiply(new THREE.Color(0.75, 0.48, 0.36))));
+    drawCalls++;
+  }
+  // Motes hanging in the still air underground (new look).
+  if (pbr && terrainBatches.size === 0) {
+    group.add(createWindDust(new THREE.Color(0.4, 0.36, 0.3), CAVE_DUST));
     drawCalls++;
   }
   // Chimney smoke over the town buildings (new look).
