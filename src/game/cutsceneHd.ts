@@ -114,6 +114,10 @@ const C12_FRAMES = `
   .trim()
   .split(/\s+/);
 
+/** CHAPTER1.TTM (the chapter 1 title card), built by tools/cutscenes/make_chapter_card.py. */
+const CHAPTER1_FRAMES =
+  `888aed73 f4f540ce 0f521138 2a5fd744 c512d949 34c9449b bb583762 3f022c76 722c64ac bf0d1a76 541b33e8`.split(' ');
+
 /**
  * Cutscene frames replaced with the remake's own characters (public/cutscenes/<hash>.png).
  * `?cutscenes=original` switches them off.
@@ -133,6 +137,7 @@ export const REMAKE_CUTSCENE_FRAMES: ReadonlySet<string> = new Set([
   '374fce90',
   'c7ccd474',
   ...C12_FRAMES,
+  ...CHAPTER1_FRAMES,
 ]);
 
 /** Whether the remake's redrawn cutscene frames are wanted (`?cutscenes=original` switches back to the originals). */
