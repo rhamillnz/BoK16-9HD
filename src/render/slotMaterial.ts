@@ -1,6 +1,18 @@
 import * as THREE from 'three/webgpu';
-import { float, luminance, mix, texture, uv, vec3 } from 'three/tsl';
+import {
+  float,
+  luminance,
+  mix,
+  mx_noise_float,
+  normalWorld,
+  positionWorld,
+  smoothstep,
+  texture,
+  uv,
+  vec3,
+} from 'three/tsl';
 import { bumpedNormal } from './bump';
+import { type PbrMaps, colourDetail, groundSample } from './pbrRock';
 
 /**
  * Textured walls, floors and ceilings (the zone's "slot" images: every surface of the sewers, mines and dungeons) in
@@ -14,7 +26,16 @@ export const SLOT_RELIEF = 0.06;
 /** How much of the image's saturation is kept. */
 export const SLOT_SATURATION = 0.8;
 
-export function createSlotMaterial(map: THREE.Texture | null): THREE.MeshStandardNodeMaterial {
+/** Underground floors: size of one repeat of the stone-floor scan (render units) and how strongly it shows. */
+export const FLOOR_TILE = 2.4;
+export const FLOOR_DETAIL = 0.75;
+const FLOOR_RELIEF = 0.05;
+
+/**
+ * `floor` (underground zones): a damp stone-and-grit scan laid over every upward-facing surface as colour detail,
+ * relief and roughness, so floors keep their own colour and pattern but stop reading as smooth plastic.
+ */
+export function createSlotMaterial(map: THREE.Texture | null, floor?: PbrMaps): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ alphaTest: 0.5, side: THREE.DoubleSide, metalness: 0 });
   if (!map) {
     m.roughness = 0.9;
@@ -23,10 +44,22 @@ export function createSlotMaterial(map: THREE.Texture | null): THREE.MeshStandar
   m.map = map;
   const sample = texture(map, uv());
   const lum = luminance(sample.rgb);
-  m.colorNode = mix(vec3(lum), sample.rgb, SLOT_SATURATION);
+  const own = mix(vec3(lum), sample.rgb, SLOT_SATURATION);
   m.opacityNode = sample.a;
-  m.normalNode = bumpedNormal(lum.mul(SLOT_RELIEF));
   // Dark crevices stay matt; bright, raised faces are a little smoother (worn, damp stone).
-  m.roughnessNode = float(0.95).sub(lum.mul(0.3));
+  const ownRough = float(0.95).sub(lum.mul(0.3));
+  if (!floor) {
+    m.colorNode = own;
+    m.normalNode = bumpedNormal(lum.mul(SLOT_RELIEF));
+    m.roughnessNode = ownRough;
+    return m;
+  }
+  const up = smoothstep(0.6, 0.85, normalWorld.y);
+  const layers = smoothstep(0.3, 0.7, mx_noise_float(positionWorld.xz.mul(0.08).add(6.2)).mul(0.5).add(0.5));
+  const stone = groundSample(floor.basecolor, FLOOR_TILE, layers);
+  m.colorNode = own.mul(mix(vec3(1), colourDetail(floor.basecolor, stone), up.mul(FLOOR_DETAIL)));
+  const height = groundSample(floor.height, FLOOR_TILE, layers).r;
+  m.normalNode = bumpedNormal(lum.mul(SLOT_RELIEF).add(height.mul(FLOOR_RELIEF).mul(up)));
+  m.roughnessNode = mix(ownRough, groundSample(floor.roughness, FLOOR_TILE, layers).r.mul(0.4).add(0.55), up);
   return m;
 }

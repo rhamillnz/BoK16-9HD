@@ -11,6 +11,14 @@ describe('slot material (new look)', () => {
     expect(m.normalNode).toBeTruthy();
     expect(m.roughnessNode).toBeTruthy();
   });
+  it('lays a stone-floor scan over floors when given one', () => {
+    const t = () => new THREE.Texture();
+    const floor = { basecolor: t(), height: t(), roughness: t(), ao: t() };
+    const m = createSlotMaterial(new THREE.Texture(), floor);
+    expect(m.colorNode).toBeTruthy();
+    expect(m.normalNode).toBeTruthy();
+    expect(m.roughnessNode).toBeTruthy();
+  });
   it('falls back to a plain rough surface without an image', () => {
     const m = createSlotMaterial(null);
     expect(m.roughness).toBe(0.9);
