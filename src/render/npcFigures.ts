@@ -2,7 +2,8 @@ import * as THREE from 'three/webgpu';
 import { positionLocal, sin, smoothstep, time, vec3 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { loadPartyModel, namedModelName, PARTY_SCALE } from './fighterModels';
+import { figureFill, loadPartyModel, namedModelName, PARTY_SCALE } from './fighterModels';
+import { pbrRockRequested } from './pbrRock';
 import { npcPlacement, npcVariant, type ClothingColors, type NpcVariant } from '../game/npcLook';
 import type { EncounterRunner } from '../game/encounterRunner';
 import type { PlacedEncounter } from '../world/encounters';
@@ -97,6 +98,7 @@ function idleMaterial(
   });
   out.name = m.name;
   if (rgb) out.color.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
+  if (pbrRockRequested()) figureFill(out);
   const h = positionLocal.y.div(height).clamp(0, 1);
   const lean = h.mul(h);
   const breath = sin(time.mul(1.6).add(phase))

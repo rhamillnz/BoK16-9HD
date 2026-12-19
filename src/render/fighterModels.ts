@@ -4,6 +4,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { EYE_HEIGHT } from '../world/partyController';
 import { WORLD_SCALE } from './zoneScene';
+import { pbrRockRequested } from './pbrRock';
 
 /**
  * Rigged, animated 3D models for the party in combat (public/models/party/<name>.glb, built by
@@ -106,6 +107,21 @@ function gltfLoader(): GLTFLoader {
   return loader;
 }
 
+/**
+ * Share of a figure's colour added back unlit (the new look), like the bounce light on the hills and the glow
+ * through the leaves: without it the party, NPCs and creatures stood as near-black silhouettes on sunlit ground.
+ * Metal gets less (it reflects rather than scatters).
+ */
+export const FIGURE_BOUNCE = 0.3;
+
+/** Gives a figure material the {@link FIGURE_BOUNCE} fill, unless it already glows (eyes, magic). */
+export function figureFill(m: THREE.Material): void {
+  const s = m as THREE.MeshStandardMaterial;
+  if (!s.isMeshStandardMaterial || s.emissive.getHex() !== 0 || s.emissiveMap) return;
+  s.emissive.copy(s.color).multiplyScalar(FIGURE_BOUNCE * (1 - 0.7 * s.metalness));
+  s.emissiveMap = s.map;
+}
+
 export function loadPartyModel(name: string, baseUrl = '/models/party/'): Promise<GLTF | undefined> {
   const key = baseUrl + name;
   let p = cache.get(key);
@@ -115,6 +131,11 @@ export function loadPartyModel(name: string, baseUrl = '/models/party/'): Promis
       .then((g) => {
         // Clips play in place: the cell-to-cell walk moves the model, so drop any root translation.
         for (const clip of g.animations) clip.tracks = clip.tracks.filter((t) => t.name !== 'root.position');
+        if (pbrRockRequested())
+          g.scene.traverse((o) => {
+            const mat = (o as THREE.Mesh).material;
+            if (mat) (Array.isArray(mat) ? mat : [mat]).forEach(figureFill);
+          });
         return g;
       })
       .catch((err) => {

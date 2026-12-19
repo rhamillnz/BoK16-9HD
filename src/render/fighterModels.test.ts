@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs';
 import {
   angleDelta,
   creatureModelName,
+  FIGURE_BOUNCE,
+  figureFill,
   headingTowards,
   modelHeight,
   namedModelName,
@@ -63,5 +65,17 @@ describe('named character models', () => {
     expect(namedModelName(43)).toBeUndefined();
     for (const actor of [14, 21, 25, 30, 40, 50, 52])
       expect(existsSync(`public/models/named/${namedModelName(actor)}.glb`)).toBe(true);
+  });
+});
+
+describe('figureFill (new look)', () => {
+  it('adds a share of the colour as unlit fill, less on metal, and leaves glowing parts alone', () => {
+    const cloth = new THREE.MeshStandardMaterial({ color: 0x808080, metalness: 0 });
+    const blade = new THREE.MeshStandardMaterial({ color: 0x808080, metalness: 1 });
+    const eye = new THREE.MeshStandardMaterial({ color: 0x808080, emissive: 0xff8000 });
+    [cloth, blade, eye].forEach(figureFill);
+    expect(cloth.emissive.r).toBeCloseTo(cloth.color.r * FIGURE_BOUNCE);
+    expect(blade.emissive.r).toBeCloseTo(blade.color.r * FIGURE_BOUNCE * 0.3);
+    expect(eye.emissive.getHex()).toBe(0xff8000);
   });
 });
