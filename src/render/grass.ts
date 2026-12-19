@@ -6,6 +6,7 @@ import {
   cos,
   float,
   mix,
+  mx_noise_float,
   positionLocal,
   sin,
   smoothstep,
@@ -26,6 +27,7 @@ import {
   type GrassSettings,
   type GroundSampler,
 } from './grassMath';
+import { TERRAIN_MACRO_SCALE, TERRAIN_PATCH_SCALE } from './terrainMaterial';
 import { WIND_DIR, gustNode } from './windField';
 
 /**
@@ -56,6 +58,10 @@ export interface GrassOptions {
 /** Extra lean of a blade tip in a full gust (share of its height), and how much paler the tip turns. */
 export const GUST_LEAN = 0.55;
 export const GUST_SHEEN = 0.22;
+
+/** New look: tip colours (linear) of sun-dried and lush blades. */
+const STRAW_TIP = vec3(0.62, 0.5, 0.16);
+const LUSH_TIP = vec3(0.07, 0.2, 0.04);
 
 const ENTRY = 8; // floats per scattered clump: x, y, z, yaw, scale, phase, tint, lodKey
 const BLADES = 5;
@@ -154,8 +160,23 @@ export function createGrass(scene: THREE.Scene, sampleGround: GroundSampler, opt
   material.colorNode = Fn(() => {
     const t = tNode.clamp(0, 1);
     const varied = mix(uRoot, uTip, t.mul(0.9).add(aParams.z.mul(0.2)));
-    const shade = varied.mul(aParams.z.mul(0.3).add(0.85));
-    if (!options.gusts) return shade;
+    const plain = varied.mul(aParams.z.mul(0.3).add(0.85));
+    if (!options.gusts) return plain;
+    // New look: the blades follow the meadow under them. Sun-dried patches turn the tips to straw, lush hollows
+    // deepen the green (the same noise as the ground's dry and lush patches), and roots sit in their own shade.
+    const p = aOffset.xz;
+    const macro = mx_noise_float(p.mul(TERRAIN_MACRO_SCALE)).mul(0.5).add(0.5);
+    const patch = mx_noise_float(p.mul(TERRAIN_PATCH_SCALE).add(31.7)).mul(0.5).add(0.5);
+    const small = mx_noise_float(p.mul(0.55).add(4.4)).mul(0.5).add(0.5);
+    const dry = smoothstep(0.42, 0.8, macro.mul(0.6).add(small.mul(0.4)));
+    const lush = smoothstep(0.6, 0.9, float(1).sub(patch).mul(0.7).add(small.mul(0.3)));
+    const tip = mix(mix(uTip.mul(1.2), STRAW_TIP, dry.mul(0.85)), LUSH_TIP, lush.mul(0.35));
+    const blade = mix(uRoot, tip, t.mul(0.9).add(aParams.z.mul(0.2)));
+    const shade = blade
+      .mul(aParams.z.mul(0.3).add(0.85)) // The ground shader lifts the dark VGA green by 1.45 in linear light; blades get the same lift, or they read
+      // as black slivers against the meadow they stand in.
+      .mul(mix(float(0.8), float(1.2), t))
+      .mul(1.45);
     // Gusts flatten the blades and show their paler undersides: a ripple of light running across the field.
     return shade.mul(vertexStage(gust).mul(t).mul(GUST_SHEEN).add(1));
   })();
