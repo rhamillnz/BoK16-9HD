@@ -635,9 +635,11 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
       group.add(flies);
       drawCalls++;
     }
-    // ...and butterflies fluttering round the party by day.
-    group.add(createButterflies());
-    drawCalls++;
+    // ...and butterflies fluttering round the party by day (outdoors only: underground zones have no terrain).
+    if (terrainBatches.size) {
+      group.add(createButterflies());
+      drawCalls++;
+    }
   }
   // Dust blowing over barren ground (new look), in the ground's own colour.
   if (pbr && barren && groundStrip) {
