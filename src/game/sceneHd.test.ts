@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sceneHash, sceneHdUrl } from './sceneHd';
+import { REMAKE_SCENES, remakeScenesEnabled, remakeSceneUrl, sceneHash, sceneHdUrl, scenePictureUrl } from './sceneHd';
 
 describe('sceneHash', () => {
   it('is stable, 8 hex digits and sensitive to colour changes', () => {
@@ -14,5 +14,21 @@ describe('sceneHash', () => {
   });
   it('maps to a path under /art/scenes-4x', () => {
     expect(sceneHdUrl('0123abcd')).toBe('/art/scenes-4x/0123abcd.png');
+  });
+});
+
+describe('scenePictureUrl', () => {
+  it('uses the remake picture for a redrawn scene unless the originals are asked for', () => {
+    const [hash] = [...REMAKE_SCENES];
+    if (!hash) return;
+    expect(scenePictureUrl(hash, true)).toBe(remakeSceneUrl(hash));
+    expect(scenePictureUrl(hash, false)).toBe(sceneHdUrl(hash));
+  });
+  it('falls back to the upscale for other scenes', () => {
+    expect(scenePictureUrl('00000000', true)).toBe('/art/scenes-4x/00000000.png');
+  });
+  it('reads ?scenes=original', () => {
+    expect(remakeScenesEnabled('?scenes=original')).toBe(false);
+    expect(remakeScenesEnabled('')).toBe(true);
   });
 });

@@ -17,9 +17,32 @@ export function sceneHash(rgba: ArrayLike<number>): string {
 
 export const sceneHdUrl = (hash: string): string => `/art/scenes-4x/${hash}.png`;
 
-/** The upscaled picture for composed scene pixels, or undefined when none exists or it fails to load. */
+/**
+ * Scene pictures redrawn for the remake (public/scenes/<hash>.png, tools/cutscenes/make_scene_stills.py); they are
+ * used before the upscaled originals. `?scenes=original` switches them off.
+ */
+export const REMAKE_SCENES: ReadonlySet<string> = new Set([
+  'a7c906e9', // GDS1A, village by day
+  'c589d5df', // GDS1B, the inn
+  '40899e00', // GDS1C, the shop
+  'be8d43fb', // GDS1D, village by night
+]);
+
+export const remakeSceneUrl = (hash: string): string => `/scenes/${hash}.png`;
+
+/** Whether the remake's redrawn scene pictures are wanted (`?scenes=original` switches back to the originals). */
+export function remakeScenesEnabled(search = globalThis.location?.search ?? ''): boolean {
+  return new URLSearchParams(search).get('scenes') !== 'original';
+}
+
+/** Where the picture for a scene hash comes from: the remake's redrawing when there is one, else the upscale. */
+export function scenePictureUrl(hash: string, remake = remakeScenesEnabled()): string {
+  return remake && REMAKE_SCENES.has(hash) ? remakeSceneUrl(hash) : sceneHdUrl(hash);
+}
+
+/** The redrawn or upscaled picture for composed scene pixels, or undefined when none exists or it fails to load. */
 export async function loadSceneHd(rgba: ArrayLike<number>): Promise<HTMLImageElement | undefined> {
-  const url = sceneHdUrl(sceneHash(rgba));
+  const url = scenePictureUrl(sceneHash(rgba));
   try {
     const res = await fetch(url, { method: 'HEAD' });
     if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('image/')) return undefined;
