@@ -6,7 +6,6 @@ import {
   cos,
   float,
   mix,
-  mx_noise_float,
   positionLocal,
   sin,
   smoothstep,
@@ -27,7 +26,7 @@ import {
   type GrassSettings,
   type GroundSampler,
 } from './grassMath';
-import { TERRAIN_MACRO_SCALE, TERRAIN_PATCH_SCALE } from './terrainMaterial';
+import { meadowPatches } from './terrainMaterial';
 import { WIND_DIR, gustNode } from './windField';
 
 /**
@@ -165,11 +164,9 @@ export function createGrass(scene: THREE.Scene, sampleGround: GroundSampler, opt
     // New look: the blades follow the meadow under them. Sun-dried patches turn the tips to straw, lush hollows
     // deepen the green (the same noise as the ground's dry and lush patches), and roots sit in their own shade.
     const p = aOffset.xz;
-    const macro = mx_noise_float(p.mul(TERRAIN_MACRO_SCALE)).mul(0.5).add(0.5);
-    const patch = mx_noise_float(p.mul(TERRAIN_PATCH_SCALE).add(31.7)).mul(0.5).add(0.5);
-    const small = mx_noise_float(p.mul(0.55).add(4.4)).mul(0.5).add(0.5);
-    const dry = smoothstep(0.42, 0.8, macro.mul(0.6).add(small.mul(0.4)));
-    const lush = smoothstep(0.6, 0.9, float(1).sub(patch).mul(0.7).add(small.mul(0.3)));
+    const patches = meadowPatches(p);
+    const dry = smoothstep(0.4, 0.85, patches.dryness);
+    const lush = smoothstep(0.58, 0.92, patches.lushness);
     const tip = mix(mix(uTip.mul(1.2), STRAW_TIP, dry.mul(0.85)), LUSH_TIP, lush.mul(0.35));
     const blade = mix(uRoot, tip, t.mul(0.9).add(aParams.z.mul(0.2)));
     const shade = blade

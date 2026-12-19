@@ -127,6 +127,23 @@ const FOOT_SOIL = vec3(0.17, 0.125, 0.08);
  * same scree as the hill's own foot), then darker soil, then thinner, yellower grass, with band widths wobbling by
  * noise and a soft contact shadow against the wall.
  */
+/**
+ * The meadow's dryness and lushness (0..1, before thresholds) at ground position `p` (xz), shared by the ground and
+ * the grass blades. Mostly slow noise with a mid-scale term and only a trace of fine noise, so patches drift into each
+ * other over several units instead of showing hard, camouflage-like blobs.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- any vec2 node (positionWorld.xz or an attribute)
+export function meadowPatches(p: any) {
+  const macro = mx_noise_float(p.mul(TERRAIN_MACRO_SCALE)).mul(0.5).add(0.5);
+  const mid = mx_noise_float(p.mul(0.07).add(12.3)).mul(0.5).add(0.5);
+  const patch = mx_noise_float(p.mul(TERRAIN_PATCH_SCALE).add(31.7)).mul(0.5).add(0.5);
+  const small = mx_noise_float(p.mul(0.55).add(4.4)).mul(0.5).add(0.5);
+  return {
+    dryness: macro.mul(0.7).add(mid.mul(0.22)).add(small.mul(0.08)),
+    lushness: float(1).sub(patch).mul(0.8).add(mid.mul(0.12)).add(small.mul(0.08)),
+  };
+}
+
 export function createGrassGroundMaterial(
   map: THREE.Texture,
   meadow?: PbrMaps,
@@ -148,12 +165,10 @@ export function createGrassGroundMaterial(
 
   material.colorNode = Fn(() => {
     const base = texture(map, uv()).level(float(8)).rgb;
-    const macro = mx_noise_float(p.mul(TERRAIN_MACRO_SCALE)).mul(0.5).add(0.5);
-    const patch = mx_noise_float(p.mul(TERRAIN_PATCH_SCALE).add(31.7)).mul(0.5).add(0.5);
-    const small = mx_noise_float(p.mul(0.55).add(4.4)).mul(0.5).add(0.5);
-    // Dry, sunny patches and dark lush hollows, at two scales so the meadow never looks uniform.
-    const dry = smoothstep(0.55, 0.85, macro.mul(0.6).add(small.mul(0.4)));
-    const lush = smoothstep(0.6, 0.9, float(1).sub(patch).mul(0.7).add(small.mul(0.3)));
+    // Dry, sunny patches and dark lush hollows (soft-edged, see meadowPatches).
+    const patches = meadowPatches(p);
+    const dry = smoothstep(0.5, 0.9, patches.dryness);
+    const lush = smoothstep(0.58, 0.92, patches.lushness);
     // How green the zone's ground is: 1 for meadows, 0 for red, grey or sandy worlds, which keep their own colour
     // instead of drifting towards straw and clover and sprouting daisies.
     const green = smoothstep(0.36, 0.42, base.g.div(base.r.add(base.g).add(base.b).max(0.001)));
