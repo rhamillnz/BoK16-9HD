@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { chunkBillboards } from './cullMath';
+import { createIceMaterial } from './iceMaterial';
 import { snowCover } from './seasonUniforms';
 import { type PbrMaps, loadRockMaps, pbrRockRequested } from './pbrRock';
 import { createSlotMaterial } from './slotMaterial';
@@ -569,7 +570,9 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
                     cliffFoot && screeMaps ? { field: cliffFoot, scree: screeMaps } : undefined,
                   )
                 : strip === Terrain.River
-                  ? createWaterMaterial(map, shore)
+                  ? snowMaps
+                    ? createIceMaterial(loadRockMaps('lake_ice'), shore)
+                    : createWaterMaterial(map, shore)
                   : bareScans && BARE_SCAN[strip]
                     ? createScanTerrainMaterial(map, strip, bareScans[BARE_SCAN[strip]!.maps], BARE_SCAN[strip]!.tile)
                     : createTerrainMaterial(map, strip);
@@ -752,7 +755,11 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     const shore = riverOutline(riverTriangles);
     const band = buildRiverBandGeometry(shore, heightAt);
     if (band) {
-      const mesh = new THREE.Mesh(band, createRiverBandMaterial(loadRockMaps('river_mud')));
+      // Over a frozen river the bank is snow, not wet mud.
+      const bandMaterial = snowMaps
+        ? createSnowGroundMaterial(undefined, snowMaps)
+        : createRiverBandMaterial(loadRockMaps('river_mud'));
+      const mesh = new THREE.Mesh(band, bandMaterial);
       mesh.name = 'river-band';
       mesh.receiveShadow = true;
       mesh.renderOrder = -1;
@@ -958,9 +965,15 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   // and tops, the verges and the river bank, streamed around the view.
   const floraModels = new Map<string, FloraLods>();
   // Loose stones on barren ground take on the ground's own colour (red worlds get red stones).
-  const stoneTint = barren && groundStrip ? groundTint(toRGBA(groundStrip, palette)) : new THREE.Color(1, 1, 1);
+  const stoneTint = snowy
+    ? new THREE.Color(0.8, 0.8, 0.82)
+    : barren && groundStrip
+      ? groundTint(toRGBA(groundStrip, palette))
+      : new THREE.Color(1, 1, 1);
   for (const f of FLORA) {
     if (barren && FLOWER_MODELS.has(f.model)) continue;
+    // No green reed beds along a frozen river.
+    if (snowy && f.habitats.shore && !f.habitats.meadow) continue;
     if (f.barrenOnly && !barren) continue;
     const scene = overrides?.models.get(f.model);
     if (scene) floraModels.set(f.model, f.barrenOnly ? stoneLods(scene, stoneTint) : floraLods(scene, !f.shrub));
