@@ -25,7 +25,7 @@ const LICHEN = vec3(0.3, 0.32, 0.2);
 const BOUNCE = 0.4;
 
 const isScatterRock = (name: string): boolean => (SCATTER_ROCKS as readonly string[]).includes(name);
-const isScree = (name: string): boolean => (SCATTER_SCREE as readonly string[]).includes(name) && name !== 'rockpile';
+const isScree = (name: string): boolean => (SCATTER_SCREE as readonly string[]).includes(name);
 
 /** World units per repeat of the cliff rock maps on boulders: finer than the cliffs, so a boulder shows real grain. */
 export const BOULDER_TILE_DEFAULT = ROCK_TILE / 2;
