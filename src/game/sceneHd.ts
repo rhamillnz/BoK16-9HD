@@ -45,6 +45,14 @@ export const REMAKE_SCENES: ReadonlySet<string> = new Set([
   '13c5a7a8', // GDS5D, storeroom
   '8ceef69f', // GDS6A, town square
   'd1d27999', // GDS6B, tavern
+  '2f9d4b8e', // GDS7A, mountain town at sunset
+  '0096aaef', // GDS7B, tavern
+  '8d9eb732', // GDS7C, smithy
+  'f995af54', // GDS8A, castle in the canyon
+  '7ac64a44', // GDS8C, armourer
+  '7addde66', // GDS9A, town square with a fountain
+  'a937866e', // GDS9B, inn
+  '0247bbd8', // GDS9C, the merchant
 ]);
 
 export const remakeSceneUrl = (hash: string): string => `/scenes/${hash}.png`;
