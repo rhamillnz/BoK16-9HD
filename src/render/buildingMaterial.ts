@@ -22,6 +22,7 @@ import {
 import { bumpedNormal } from './bump';
 import { colourDetail, loadRockMaps, triplanar } from './pbrRock';
 import { skyLight } from './skyUniforms';
+import { snowCover } from './seasonUniforms';
 
 /**
  * Town buildings (?pbr=1). The kit's walls are painted in a bright, cartoon style. Plaster, brick and stone walls get
@@ -122,7 +123,10 @@ function weathered(base: any, family: BuildingFamily): any {
       .add(mx_noise_float(p.mul(2.4)).mul(0.5))
       .add(mx_noise_float(p.mul(9)).mul(0.25));
     const moss = smoothstep(MOSS_SHARE - 0.1, MOSS_SHARE + 0.15, patch).mul(smoothstep(0.3, 0.6, normalWorld.y));
-    return mix(base, MOSS.mul(luminance(base).mul(2.2).add(0.5)), moss.mul(0.55));
+    const mossy = mix(base, MOSS.mul(luminance(base).mul(2.2).add(0.5)), moss.mul(0.55));
+    // Snow on the roof slopes in the snowy zone, thinner on the steepest and where the noise breaks it up.
+    const snow = smoothstep(0.35, 0.6, normalWorld.y.add(patch.mul(0.15))).mul(snowCover);
+    return mix(mossy, ROOF_SNOW, snow.mul(0.92));
   }
   const ragged = positionGeometry.y.add(mx_noise_float(p.mul(1.3)).mul(0.25)).add(mx_noise_float(p.mul(5)).mul(0.06));
   const damp = float(1).sub(smoothstep(0.1, DAMP_HEIGHT, ragged));
@@ -146,6 +150,9 @@ function weathered(base: any, family: BuildingFamily): any {
 export const IVY_SHARE = -0.25;
 const IVY_TILE = 1.1;
 const IVY_TINT = vec3(0.62, 0.72, 0.55);
+
+/** Snow lying on roofs in the snowy zone (linear). */
+const ROOF_SNOW = vec3(0.78, 0.81, 0.86);
 
 /** Lamplight behind the windows (linear, before bloom), the share of windows lit, and the size of one window cell. */
 export const WINDOW_GLOW = new THREE.Color(1.0, 0.52, 0.2);
