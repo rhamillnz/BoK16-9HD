@@ -7,6 +7,7 @@ import { DEFAULT_SKIRT, buildSkirtGeometry, skirtGroves, skirtHeight } from './w
 import { FOG_FAR } from './sky';
 import { buildYardGeometry, createYardMaterial, placedFootprints } from './buildingYards';
 import { CHIMNEY_TOPS, createChimneySmoke, smokingChimneys } from './chimneySmoke';
+import { buildLitterGeometry, createLitterMaterial, hasLitter, litterSpots } from './treeLitter';
 import { BUILDING_MODELS } from './buildingMaterial';
 import {
   Fn,
@@ -584,6 +585,27 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
       verges.renderOrder = -1;
       group.add(verges);
       drawCalls++;
+    }
+  }
+  // Shade, leaf litter and bare soil round the trees' feet (new look, green zones).
+  if (pbr && dirtMaps && !barren) {
+    const spots = [...overridePlacements].flatMap(([name, placements]) =>
+      hasLitter(name) ? litterSpots(placements) : [],
+    );
+    if (spots.length) {
+      const heights = buildHeightField(collectTerrainTriangles(zone));
+      const litter = buildLitterGeometry(
+        spots,
+        (x, z) => heights.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE,
+      );
+      if (litter) {
+        const mesh = new THREE.Mesh(litter, createLitterMaterial(dirtMaps));
+        mesh.name = 'tree-litter';
+        mesh.receiveShadow = true;
+        mesh.renderOrder = -1;
+        group.add(mesh);
+        drawCalls++;
+      }
     }
   }
   // Chimney smoke over the town buildings (new look).
