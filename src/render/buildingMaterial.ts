@@ -1,0 +1,111 @@
+import * as THREE from 'three/webgpu';
+import { color, float, luminance, mix, texture, uv, vec2, vec3 } from 'three/tsl';
+import { bumpedNormal } from './bump';
+import { colourDetail, loadRockMaps, triplanar } from './pbrRock';
+
+/**
+ * Town buildings (?pbr=1). The kit's walls are painted in a bright, cartoon style. Plaster, brick and stone walls get
+ * a generated scan of their material laid on in world space instead. Roof tiles and timber keep the kit's own texture
+ * for its layout (rows of tiles, planks cut to the trim), toned down, with the scan's colour detail, roughness and a
+ * fine bump over it. Glass, metal, signs and furniture are left as they are.
+ */
+
+export type BuildingFamily = 'plaster' | 'brick' | 'fieldstone' | 'ashlar' | 'roof' | 'wood';
+
+/** Which family a kit material belongs to, by its name (MI_Plaster.002 -> plaster), or undefined to leave it. */
+export function buildingFamily(name: string): BuildingFamily | undefined {
+  if (/^MI_Plaster\b/.test(name)) return 'plaster';
+  if (/^(MI_Brick|bricks)\b/.test(name)) return 'brick';
+  // The kit's 'uneven brick' is painted as rough stonework.
+  if (/^(MI_UnevenBrick|MI_RockTrim|stone_dark)\b/.test(name)) return 'fieldstone';
+  if (/^ashlar\b/.test(name)) return 'ashlar';
+  if (/^MI_RoundTiles/.test(name)) return 'roof';
+  if (/^(MI_WoodTrim|plank_dark|boards)/.test(name)) return 'wood';
+  return undefined;
+}
+
+interface Look {
+  /** The scan in public/materials. */
+  maps: string;
+  /** Size of one repeat of the scan in render units (about metres). */
+  tile: number;
+  /**
+   * replace: the scan alone; overlay: the kit texture with the scan's detail over it; recolour: the kit texture's
+   * shading (its pattern of tiles) in the scan's colours.
+   */
+  mode: 'replace' | 'overlay' | 'recolour';
+  /** Overlay: how strongly the scan's detail shows. Replace: how much of the kit colour tints the scan (0 = none). */
+  mix: number;
+  /** Brightness multiplier. */
+  lift: number;
+  bump: number;
+}
+
+export const BUILDING_LOOK: Record<BuildingFamily, Look> = {
+  plaster: { maps: 'lime_plaster', tile: 2.5, mode: 'replace', mix: 0.25, lift: 1, bump: 0.012 },
+  brick: { maps: 'old_brick', tile: 3.2, mode: 'replace', mix: 0.2, lift: 1, bump: 0.02 },
+  fieldstone: { maps: 'fieldstone_wall', tile: 4, mode: 'replace', mix: 0.15, lift: 1, bump: 0.035 },
+  ashlar: { maps: 'dressed_stone', tile: 2, mode: 'replace', mix: 0.3, lift: 1.05, bump: 0.025 },
+  roof: { maps: 'roof_tiles', tile: 2, mode: 'recolour', mix: 0.5, lift: 0.85, bump: 0.02 },
+  wood: { maps: 'oak_timber', tile: 1.2, mode: 'overlay', mix: 0.35, lift: 1, bump: 0.01 },
+};
+
+/** How much of the kit's own saturation is kept where its texture still shows. */
+const KIT_SATURATION = 0.6;
+
+const cache = new WeakMap<THREE.Material, THREE.Material>();
+
+function buildingMaterial(src: THREE.MeshStandardMaterial, family: BuildingFamily): THREE.MeshStandardNodeMaterial {
+  const look = BUILDING_LOOK[family];
+  const maps = loadRockMaps(look.maps);
+  const m = new THREE.MeshStandardNodeMaterial({ name: `building:${family}:${src.name}`, metalness: 0 });
+  const scan = triplanar(maps.basecolor, look.tile);
+  const kitRaw = src.map ? texture(src.map, uv()).rgb.mul(color(src.color)) : color(src.color);
+  const kit = mix(vec3(luminance(kitRaw)), kitRaw, KIT_SATURATION);
+  if (look.mode === 'replace') {
+    // The kit colour, divided by its own brightness, tints the scan a little so painted walls keep their hue.
+    const hue = kit.div(luminance(kit).max(0.05));
+    m.colorNode = scan.rgb.mul(mix(vec3(1), hue, look.mix)).mul(look.lift);
+  } else if (look.mode === 'recolour') {
+    // Kit brightness relative to its own average, times the scan's colour: the kit's tile rows, the scan's clay.
+    const kitAvg = src.map ? texture(src.map, vec2(0.5, 0.5)).level(float(16)).rgb : color(src.color);
+    const shade = luminance(kitRaw).div(luminance(kitAvg).max(0.02));
+    m.colorNode = scan.rgb.mul(mix(float(1), shade, look.mix)).mul(look.lift);
+  } else {
+    const detail = colourDetail(maps.basecolor, scan);
+    m.colorNode = kit.mul(mix(float(1), detail, look.mix)).mul(look.lift);
+  }
+  m.roughnessNode = triplanar(maps.roughness, look.tile).r.mul(0.3).add(0.65);
+  m.aoNode = triplanar(maps.ao, look.tile).r.mul(0.5).add(0.5);
+  m.normalNode = bumpedNormal(triplanar(maps.height, look.tile).r.mul(look.bump));
+  return m;
+}
+
+/** Swaps a building scene's wall, roof and timber materials for scan-based ones (shared per source material). */
+export function useBuildingMaterials(scene: THREE.Object3D): void {
+  scene.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const swap = (mat: THREE.Material) => {
+      if (!(mat instanceof THREE.MeshStandardMaterial)) return mat;
+      const family = buildingFamily(mat.name);
+      if (!family) return mat;
+      let out = cache.get(mat);
+      if (!out) cache.set(mat, (out = buildingMaterial(mat, family)));
+      return out;
+    };
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);
+  });
+}
+
+/** The kit models that are town buildings (their files sit in public/models/buildings). */
+export const BUILDING_MODELS: ReadonlySet<string> = new Set([
+  'blcksmth',
+  'church',
+  'house',
+  'house1',
+  'illhouse',
+  'inn',
+  'rftshack',
+  'temple',
+]);
