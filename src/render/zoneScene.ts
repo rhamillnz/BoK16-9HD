@@ -11,6 +11,7 @@ import { buildLitterGeometry, createLitterMaterial, hasLitter, litterSpots } fro
 import { type FireflySite, createFireflies } from './fireflies';
 import { createButterflies } from './butterflies';
 import { CAVE_DUST, createWindDust } from './windDust';
+import { deadwoodMeshes, deadwoodPlacements } from './deadwood';
 import { BUILDING_MODELS } from './buildingMaterial';
 import {
   Fn,
@@ -647,6 +648,29 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   if (pbr && terrainBatches.size === 0) {
     group.add(createWindDust(new THREE.Color(0.4, 0.36, 0.3), CAVE_DUST));
     drawCalls++;
+  }
+  // Fallen logs and stumps under the trees (new look, green zones).
+  if (pbr && !barren && overrides) {
+    const trunks = [...overridePlacements].flatMap(([name, placements]) =>
+      hasLitter(name) ? litterSpots(placements) : [],
+    );
+    if (trunks.length) {
+      const heights = buildHeightField(collectTerrainTriangles(zone));
+      const placed = deadwoodPlacements(
+        trunks,
+        (x, z) => heights.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE,
+      );
+      // stoneLods brightens by 1.6: with this tint the weathered wood comes out a little paler than its scan.
+      const ownColours = new THREE.Color(0.8, 0.8, 0.8);
+      for (const [name, placements] of placed) {
+        const scene = overrides.models.get(name);
+        if (!scene) continue;
+        for (const mesh of deadwoodMeshes(stoneLods(scene, ownColours).lod0, placements)) {
+          group.add(mesh);
+          drawCalls++;
+        }
+      }
+    }
   }
   // Chimney smoke over the town buildings (new look).
   if (pbr && overrides) {
