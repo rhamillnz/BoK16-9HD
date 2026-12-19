@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { chunkBillboards } from './cullMath';
+import { snowCover } from './seasonUniforms';
 import { type PbrMaps, loadRockMaps, pbrRockRequested } from './pbrRock';
 import { createSlotMaterial } from './slotMaterial';
 import { buildShoreField, shoreTexture } from './shoreField';
@@ -505,6 +506,7 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   // Snow-covered zones (zone 6): barren ground whose colour is bluest.
   const snowy = barren && isSnowGround(toRGBA(groundStrip!, palette));
   const snowMaps = pbr && snowy ? loadRockMaps('snow_ground') : undefined;
+  snowCover.value = pbr && snowy ? 1 : 0;
   const meadowMaps = pbr ? loadRockMaps('meadow_ground') : undefined;
   const dirtMaps = pbr ? loadRockMaps('dirt_road') : undefined;
   // Dirt, sand and bank strips (the new look): the strip's colour with a scan's detail.
