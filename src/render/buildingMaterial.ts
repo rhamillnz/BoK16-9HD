@@ -126,8 +126,26 @@ function weathered(base: any, family: BuildingFamily): any {
   }
   const ragged = positionGeometry.y.add(mx_noise_float(p.mul(1.3)).mul(0.25)).add(mx_noise_float(p.mul(5)).mul(0.06));
   const damp = float(1).sub(smoothstep(0.1, DAMP_HEIGHT, ragged));
-  return base.mul(mix(vec3(1), DAMP, damp.mul(0.85)));
+  const weathered = base.mul(mix(vec3(1), DAMP, damp.mul(0.85)));
+  if (family === 'wood') return weathered;
+  // Ivy: on some stretches of wall only (a broad patch field), climbing from the ground to a ragged top 1.5-3.5
+  // units up, broken into clumps and runners.
+  const leaves = loadRockMaps('hedge_leaves');
+  const stretch = float(1).sub(smoothstep(IVY_SHARE - 0.06, IVY_SHARE + 0.12, mx_noise_float(p.mul(0.11).add(4.7))));
+  const reach = mx_noise_float(p.xz.mul(0.45).add(1.3)).add(2.5);
+  const climb = float(1).sub(smoothstep(reach.sub(0.9), reach, positionGeometry.y));
+  const clumps = smoothstep(-0.15, 0.25, mx_noise_float(p.mul(1.6)).add(mx_noise_float(p.mul(4.5)).mul(0.35)));
+  const wall = float(1).sub(smoothstep(0.4, 0.7, normalWorld.y.abs()));
+  const ivy = stretch.mul(climb).mul(clumps).mul(wall);
+  const leaf = triplanar(leaves.basecolor, IVY_TILE).rgb.mul(IVY_TINT);
+  return mix(weathered, leaf, ivy.mul(0.92));
 }
+
+/** Ivy on the walls: how much of the wall area the patch field leaves ivy-free (noise threshold, about a quarter
+ * covered), the size of one repeat of the leaf scan, and a darkening so it reads as ivy rather than hedge. */
+export const IVY_SHARE = -0.25;
+const IVY_TILE = 1.1;
+const IVY_TINT = vec3(0.62, 0.72, 0.55);
 
 /** Lamplight behind the windows (linear, before bloom), the share of windows lit, and the size of one window cell. */
 export const WINDOW_GLOW = new THREE.Color(1.0, 0.52, 0.2);
