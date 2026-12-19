@@ -60,6 +60,72 @@ STILLS = {
     "GDS9A": "z9/GDS9A.png",  # town square with a fountain
     "GDS9B": "z9/GDS9B.png",  # inn
     "GDS9C": "z9/GDS9C.png",  # the merchant
+    "GDS10A": "z10/GDS10A.png",  # ruined keep at sunset
+    "GDS10B": "z10/GDS10B.png",  # tavern
+    "GDS10C": "z10/GDS10C.png",  # cavern with cauldrons
+    "GDS10D": "z10/GDS10D.png",  # armourer
+    "GDS11A": "z11/GDS11A.png",  # harbour at night
+    "GDS11B": "z11/GDS11B.png",  # dockside tavern
+    "GDS11C": "z11/GDS11C.png",  # temple at sunset
+    "GDS11D": "z11/GDS11D.png",  # decorated chamber
+    "GDS11E": "z11/GDS11E.png",  # storeroom
+    "GDS12A": "z12/GDS12A.png",  # burned ruins
+    "GDS40C": "z40/GDS40C.png",  # woman in a black gown
+    "GDS40I": "z40/GDS40I.png",  # waterfall
+    "GDS40K": "z40/GDS40K.png",  # silver dragon statue
+    "GDS40L": "z40/GDS40L.png",  # sleeping red dragon
+    "GDS50C": "z50/GDS50C.png",  # shop
+    "GDS50D": "z50/GDS50D.png",  # shop
+    "GDS50E": "z50/GDS50E.png",  # shop
+    "GDS50F": "z50/GDS50F.png",  # shop
+    "GDS50G": "z50/GDS50G.png",  # shop
+    "GDS50H": "z50/GDS50H.png",  # shop
+    "GDS51A": "z50/GDS51A.png",  # shop
+    "GDS51B": "z50/GDS51B.png",  # shop
+    "GDS51C": "z50/GDS51C.png",  # shop
+    "GDS51E": "z50/GDS51E.png",  # shop
+    "GDS51F": "z50/GDS51F.png",  # shop
+    "GDS51G": "z50/GDS51G.png",  # shop
+    "GDS51H": "z50/GDS51H.png",  # shop
+    "GDS52A": "z50/GDS52A.png",  # shop
+    "GDS52B": "z50/GDS52B.png",  # shop
+    "GDS52E": "z50/GDS52E.png",  # shop
+    "GDS52F": "z50/GDS52F.png",  # shop
+    "GDS52G": "z50/GDS52G.png",  # shop
+    "GDS52H": "z50/GDS52H.png",  # shop
+    "GDS53B": "z50/GDS53B.png",  # general store
+    "GDS53D": "z50/GDS53D.png",  # general store
+    "GDS53F": "z50/GDS53F.png",  # general store
+    "GDS60B": "z60/GDS60B.png",  # tavern
+    "GDS60C": "z60/GDS60C.png",  # tavern
+    "GDS60D": "z60/GDS60D.png",  # tavern
+    "GDS60E": "z60/GDS60E.png",  # tavern
+    "GDS60F": "z60/GDS60F.png",  # tavern
+    "GDS61C": "z60/GDS61C.png",  # tavern
+    "GDS61D": "z60/GDS61D.png",  # tavern
+    "GDS61F": "z60/GDS61F.png",  # tavern
+    "GDS61G": "z60/GDS61G.png",  # tavern
+    "GDS62B": "z60/GDS62B.png",  # tavern
+    "GDS62E": "z60/GDS62E.png",  # tavern
+    "GDS63A": "z60/GDS63A.png",  # tavern
+    "GDS63D": "z60/GDS63D.png",  # tavern
+    "GDS64A": "z60/GDS64A.png",  # tavern
+    "GDS64B": "z60/GDS64B.png",  # tavern
+    "GDS64C": "z60/GDS64C.png",  # tavern
+    "GDS64D": "z60/GDS64D.png",  # tavern
+    "GDS64E": "z60/GDS64E.png",  # tavern
+    "GDS64F": "z60/GDS64F.png",  # tavern
+    "GDS64G": "z60/GDS64G.png",  # tavern
+    "GDS70A": "z70/GDS70A.png",  # temple
+    "GDS70B": "z70/GDS70B.png",  # temple
+    "GDS70C": "z70/GDS70C.png",  # temple
+    "GDS70D": "z70/GDS70D.png",  # temple
+    "GDS70E": "z70/GDS70E.png",  # temple
+    "GDS70F": "z70/GDS70F.png",  # temple
+    "GDS70G": "z70/GDS70G.png",  # temple
+    "GDS70H": "z70/GDS70H.png",  # temple
+    "GDS70I": "z70/GDS70I.png",  # temple
+    "GDS70J": "z70/GDS70J.png",  # temple
 }
 # Share by which a master is moved toward the original's colours (the night redraw came out bright and harsh).
 MATCH = {"GDS1D": 0.6}
@@ -86,6 +152,8 @@ def main() -> None:
     built = []
     for gds, master in STILLS.items():
         h = index[gds]
+        if not (ROOT / "art" / "scenes" / master).exists():
+            continue  # not redrawn yet
         pic = Image.open(ROOT / "art" / "scenes" / master)
         if gds in MATCH:
             orig = Image.open(args.scenes / f"{h}.png").convert("RGB").crop((15, 11, 304, 112))

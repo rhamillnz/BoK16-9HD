@@ -63,6 +63,8 @@ export const REMAKE_SCENES: ReadonlySet<string> = new Set([
   '6f28ced2', // GDS11D, decorated chamber
   'ff730d55', // GDS11E, storeroom
   '0095ebb8', // GDS12A, burned ruins
+  'd7380536', // GDS40C, woman in a black gown
+  '5f74f42e', // GDS40I, waterfall
 ]);
 
 export const remakeSceneUrl = (hash: string): string => `/scenes/${hash}.png`;
