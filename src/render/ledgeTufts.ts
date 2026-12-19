@@ -13,6 +13,7 @@ import {
   vec3,
   vertexStage,
 } from 'three/tsl';
+import { snowCover } from './seasonUniforms';
 import { hash2 } from './grassMath';
 import { type ScatterPlacement, footGrid, rng } from './scatter';
 
@@ -275,6 +276,9 @@ const TUFT_BOUNCE = 0.35;
 
 /** Shared tuft material: height gradient, per-instance hue drift, gentle wind with gusts (TSL). */
 let material: THREE.MeshStandardNodeMaterial | undefined;
+/** Dead winter grass (linear), for the snowy zone. */
+const WINTER_TUFT = vec3(0.3, 0.24, 0.14);
+
 export function tuftMaterial(): THREE.MeshStandardNodeMaterial {
   if (material) return material;
   const m = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 0.9, metalness: 0 });
@@ -297,8 +301,10 @@ export function tuftMaterial(): THREE.MeshStandardNodeMaterial {
   // Lit as if facing up, so thin blades do not flicker dark and light as they turn.
   m.normalNode = transformNormalToView(vec3(0, 1, 0));
   const colour = mix(mix(ROOT, MID, tFrag.mul(2).clamp(0, 1)), TIP, tFrag.sub(0.5).mul(2).clamp(0, 1).mul(0.6));
-  m.colorNode = colour;
-  m.emissiveNode = colour.mul(TUFT_BOUNCE);
+  // In the snowy zone the tufts are dead winter grass poking through the snow.
+  const tuft = mix(colour, WINTER_TUFT.mul(tFrag.mul(0.5).add(0.6)), snowCover);
+  m.colorNode = tuft;
+  m.emissiveNode = tuft.mul(TUFT_BOUNCE);
   material = m;
   return m;
 }

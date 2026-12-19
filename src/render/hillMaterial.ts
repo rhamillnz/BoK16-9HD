@@ -16,9 +16,13 @@ import {
   vertexColor,
 } from 'three/tsl';
 import { bumpedNormal } from './bump';
+import { snowCover } from './seasonUniforms';
 import { footScree, footWobble } from './cliffFootNode';
 import { type RockMaps, groundSample, triplanar } from './pbrRock';
 import { SLOPE_START, TERRAIN_MACRO_SCALE, TERRAIN_PATCH_SCALE } from './terrainMaterial';
+
+/** Snow on the hills of the snowy zone (linear; the bounce light adds to it). */
+const HILL_SNOW = vec3(0.62, 0.66, 0.72);
 
 /** Rock colours (linear): dark weathered stone, lighter grey-brown faces, and pale lichen. */
 const ROCK_LOW = vec3(0.1, 0.09, 0.075);
@@ -250,8 +254,12 @@ export function createHillMaterial(rock?: RockMaps, cover?: HillCoverMaps): THRE
       turfColour,
       turfAmt,
     );
+    // Snow (the snowy zone): on the tops and ledges, thinning to a broken edge on moderate slopes.
+    const snowEdge = mx_noise_float(positionWorld.mul(0.5).add(4.4)).mul(0.12);
+    const snowAmt = smoothstep(0.6, 0.78, normalGeometry.y.add(snowEdge)).mul(snowCover);
+    const snowed = mix(covered, HILL_SNOW, snowAmt);
     // Damp runs: darker and a little green-black, like water and algae down the stone.
-    const damp = mix(covered, covered.mul(vec3(0.36, 0.42, 0.34)), streak);
+    const damp = mix(snowed, snowed.mul(vec3(0.36, 0.42, 0.34)), streak.mul(float(1).sub(snowAmt)));
     return mix(damp, coverNodes.footScree, footAmt).mul(footShade);
   })();
   material.colorNode = albedo;
