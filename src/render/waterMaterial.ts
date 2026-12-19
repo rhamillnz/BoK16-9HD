@@ -12,6 +12,7 @@ import {
   positionWorld,
   pow,
   reflect,
+  sin,
   smoothstep,
   texture,
   time,
@@ -69,15 +70,23 @@ export function createWaterMaterial(map: THREE.Texture, shore?: ShoreNode): THRE
   if (fromShore) {
     // Silty, greener shallows over the river bed, and a broken line of foam where the water laps the bank.
     const silt = mix(SHALLOW_SILT, SHALLOW_SILT.mul(0.6), mx_noise_float(p.mul(0.8).add(1.3)).mul(0.5).add(0.5));
-    const lap = mx_noise_float(p.mul(2.2).add(vec2(time.mul(0.25), time.mul(-0.18))))
+    // Past the bank's wet mud (which overlaps the water by 0.4): thin lines of foam along the bank, drifting in
+    // towards it as the wavelets lap, broken into lengths by a slow noise and fading out a metre or so from shore.
+    const wavelets = sin(fromShore.mul(9).add(time.mul(1.3)))
       .mul(0.5)
       .add(0.5);
-    // Past the bank's wet mud (which overlaps the water by 0.4), a band of lapping foam about a unit wide.
-    const foam = smoothstep(0.3, 0.55, fromShore)
-      .mul(float(1).sub(smoothstep(0.8, 1.5, fromShore)))
-      .mul(smoothstep(0.4, 0.7, lap));
-    material.colorNode = mix(mix(deep, silt, shallow.mul(0.75)), FOAM, foam.mul(0.6));
-    material.roughnessNode = mix(float(0.18), float(0.6), foam);
+    const lines = smoothstep(0.78, 0.97, wavelets);
+    const breakup = smoothstep(
+      0.38,
+      0.68,
+      mx_noise_float(p.mul(0.7).add(vec2(time.mul(0.05), 0)))
+        .mul(0.5)
+        .add(0.5),
+    );
+    const band = smoothstep(0.3, 0.5, fromShore).mul(float(1).sub(smoothstep(0.9, 1.9, fromShore)));
+    const foam = band.mul(lines).mul(breakup);
+    material.colorNode = mix(mix(deep, silt, shallow.mul(0.75)), FOAM, foam.mul(0.5));
+    material.roughnessNode = mix(float(0.18), float(0.5), foam);
   } else {
     material.colorNode = deep;
   }
