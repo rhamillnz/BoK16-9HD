@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { patchNoise } from './flora';
 
 /**
  * Ground beyond the zone's own tiles (the new look), so a view towards the world's edge sees the land carry on into
@@ -40,6 +41,78 @@ export function skirtTiles(tiles: readonly (readonly [number, number])[], ring: 
   return [...out.values()];
 }
 
+/** Distance from (x, z) to the nearest zone tile, and the nearest point just inside it. */
+function nearestInside(rects: readonly ReturnType<typeof tileRect>[], x: number, z: number, inset: number) {
+  let best = Infinity;
+  let bx = 0,
+    bz = 0;
+  for (const r of rects) {
+    const cx = Math.min(r.x1 - inset, Math.max(r.x0 + inset, x));
+    const cz = Math.min(r.z1 - inset, Math.max(r.z0 + inset, z));
+    const d = (cx - x) ** 2 + (cz - z) ** 2;
+    if (d < best) {
+      best = d;
+      bx = cx;
+      bz = cz;
+    }
+  }
+  return { dist: Math.sqrt(best), x: bx, z: bz };
+}
+
+/** The skirt's height at (x, z): the ground's height just inside the nearest zone tile, a little lower. */
+export function skirtHeight(
+  tiles: readonly (readonly [number, number])[],
+  heightAt: (x: number, z: number) => number,
+  opts: SkirtOptions = DEFAULT_SKIRT,
+): (x: number, z: number) => number {
+  const rects = tiles.map(([tx, ty]) => tileRect(tx, ty, opts.tileSize));
+  return (x, z) => {
+    const n = nearestInside(rects, x, z, 0.5);
+    return heightAt(n.x, n.z) - opts.sink;
+  };
+}
+
+/** A tree site on the skirt; `r` is a stable random number in [0, 1) for picking the model, size and turn. */
+export interface GroveSite {
+  x: number;
+  z: number;
+  r: number;
+}
+
+/**
+ * Tree sites on the skirt: a jittered grid (`spacing`) kept where a slow patch noise makes groves and woods,
+ * from `clear` to `reach` render units out from the zone's edge, thinning with distance.
+ */
+export function skirtGroves(
+  tiles: readonly (readonly [number, number])[],
+  seed: number,
+  opts: SkirtOptions = DEFAULT_SKIRT,
+  reach = 420,
+  spacing = 9,
+  clear = 6,
+): GroveSite[] {
+  const rects = tiles.map(([tx, ty]) => tileRect(tx, ty, opts.tileSize));
+  const out: GroveSite[] = [];
+  const hash = (a: number, b: number) => {
+    const h = Math.sin(a * 127.1 + b * 311.7 + seed * 74.7) * 43758.5453;
+    return h - Math.floor(h);
+  };
+  for (const [tx, ty] of skirtTiles(tiles, opts.ring)) {
+    const t = tileRect(tx, ty, opts.tileSize);
+    for (let z = t.z0; z < t.z1; z += spacing)
+      for (let x = t.x0; x < t.x1; x += spacing) {
+        const px = x + hash(x, z) * spacing,
+          pz = z + hash(z, x) * spacing;
+        const d = nearestInside(rects, px, pz, 0).dist;
+        if (d < clear || d > reach) continue;
+        const grove = patchNoise(px, pz, 70, seed);
+        if (grove < 0.55 + (d / reach) * 0.15) continue;
+        out.push({ x: px, z: pz, r: hash(px + 1.3, pz + 7.1) });
+      }
+  }
+  return out;
+}
+
 export function buildSkirtGeometry(
   tiles: readonly (readonly [number, number])[],
   heightAt: (x: number, z: number) => number,
@@ -47,24 +120,7 @@ export function buildSkirtGeometry(
 ): THREE.BufferGeometry | undefined {
   const outer = skirtTiles(tiles, opts.ring);
   if (!outer.length || !tiles.length) return undefined;
-  const rects = tiles.map(([tx, ty]) => tileRect(tx, ty, opts.tileSize));
-  const inset = 0.5;
-  const edgeHeight = (x: number, z: number) => {
-    let best = Infinity;
-    let bx = 0,
-      bz = 0;
-    for (const r of rects) {
-      const cx = Math.min(r.x1 - inset, Math.max(r.x0 + inset, x));
-      const cz = Math.min(r.z1 - inset, Math.max(r.z0 + inset, z));
-      const d = (cx - x) ** 2 + (cz - z) ** 2;
-      if (d < best) {
-        best = d;
-        bx = cx;
-        bz = cz;
-      }
-    }
-    return heightAt(bx, bz) - opts.sink;
-  };
+  const edgeHeight = skirtHeight(tiles, heightAt, opts);
   const pos: number[] = [];
   const uv: number[] = [];
   const index: number[] = [];

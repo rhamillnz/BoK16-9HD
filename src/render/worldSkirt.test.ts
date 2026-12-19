@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSkirtGeometry, skirtTiles, tileRect } from './worldSkirt';
+import { DEFAULT_SKIRT, buildSkirtGeometry, skirtGroves, skirtTiles, tileRect } from './worldSkirt';
 
 describe('world skirt', () => {
   it('rings the zone tiles without covering them', () => {
@@ -34,5 +34,20 @@ describe('world skirt', () => {
     }
     expect(g.getAttribute('uv').count).toBe(pos.count);
     expect(buildSkirtGeometry([], () => 0, opts)).toBeUndefined();
+  });
+
+  it('plants groves only on the skirt, within reach of the zone, the same every time', () => {
+    const tiles: [number, number][] = [[3, 3]];
+    const sites = skirtGroves(tiles, 7, DEFAULT_SKIRT, 420);
+    expect(sites.length).toBeGreaterThan(50);
+    const r = tileRect(3, 3, DEFAULT_SKIRT.tileSize);
+    for (const s of sites) {
+      const dx = Math.max(r.x0 - s.x, 0, s.x - r.x1);
+      const dz = Math.max(r.z0 - s.z, 0, s.z - r.z1);
+      const d = Math.hypot(dx, dz);
+      expect(d).toBeGreaterThanOrEqual(6);
+      expect(d).toBeLessThanOrEqual(420);
+    }
+    expect(skirtGroves(tiles, 7, DEFAULT_SKIRT, 420)).toEqual(sites);
   });
 });

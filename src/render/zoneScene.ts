@@ -3,7 +3,8 @@ import { chunkBillboards } from './cullMath';
 import { type PbrMaps, loadRockMaps, pbrRockRequested } from './pbrRock';
 import { createSlotMaterial } from './slotMaterial';
 import { buildShoreField, shoreTexture } from './shoreField';
-import { DEFAULT_SKIRT, buildSkirtGeometry } from './worldSkirt';
+import { DEFAULT_SKIRT, buildSkirtGeometry, skirtGroves, skirtHeight } from './worldSkirt';
+import { FOG_FAR } from './sky';
 import { buildYardGeometry, createYardMaterial, placedFootprints } from './buildingYards';
 import { BUILDING_MODELS } from './buildingMaterial';
 import {
@@ -689,6 +690,49 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     for (const mesh of meshes) {
       group.add(mesh);
       drawCalls++;
+    }
+  }
+
+  // Groves on the land past the zone's tiles (new look), from the zone's own commonest trees: the edge view sees
+  // woods fading into the haze, not a bare field. Chunked so far ones drop out; no shadows (too far to matter).
+  if (pbr && groundMaterial && !barren && overrides) {
+    const trees = [...overridePlacements]
+      .filter(([name]) => isPlantModel(name) && /^tree\d/.test(name) && overrides.models.has(name))
+      .sort((a, b) => b[1].length - a[1].length)
+      .slice(0, 3)
+      .map(([name]) => name);
+    if (trees.length) {
+      const heights = buildHeightField(collectTerrainTriangles(zone));
+      const opts = { ...DEFAULT_SKIRT, tileSize: TILE_SIZE / WORLD_SCALE, uvSpan: TERRAIN_TEXTURE_SPAN / WORLD_SCALE };
+      const groundAt = skirtHeight(
+        zone.tiles,
+        (x, z) => heights.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE,
+        opts,
+      );
+      const up = new THREE.Vector3(0, 1, 0);
+      const placed = skirtGroves(zone.tiles, zone.zone, opts).map((g) => {
+        const k = 0.85 + ((g.r * 7.3) % 1) * 0.5;
+        return {
+          name: trees[Math.floor(g.r * trees.length)]!,
+          matrix: new THREE.Matrix4().compose(
+            new THREE.Vector3(g.x, groundAt(g.x, g.z) - 0.1, g.z),
+            new THREE.Quaternion().setFromAxisAngle(up, g.r * 50),
+            new THREE.Vector3(k, k, k),
+          ),
+        };
+      });
+      for (const chunk of chunkPlacements(placed, SCATTER_CHUNK_CELL)) {
+        const styled = styleInstances(zone.zone, chunk.matrices);
+        const meshes = buildOverrideMeshes(chunk.name, overrides.models.get(chunk.name)!, styled.matrices);
+        applyInstanceColors(meshes, styled.colors);
+        for (const mesh of meshes) {
+          mesh.castShadow = false;
+          const bs = mesh.boundingSphere!;
+          mesh.userData.chunk = { x: bs.center.x, z: bs.center.z, r: bs.radius, far: FOG_FAR + 100 };
+          group.add(mesh);
+          drawCalls++;
+        }
+      }
     }
   }
 
