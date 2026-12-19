@@ -47,6 +47,19 @@ STILLS = {
     "GDS4A": "z4/GDS4A.png",  # fortress wall in the snow
     "GDS4B": "z4/GDS4B.png",  # mountain tavern
     "GDS4D": "z4/GDS4D.png",  # general store
+    "GDS5A": "z5/GDS5A.png",  # keep on a crag above the clouds
+    "GDS5B": "z5/GDS5B.png",  # library
+    "GDS5D": "z5/GDS5D.png",  # storeroom
+    "GDS6A": "z6/GDS6A.png",  # town square
+    "GDS6B": "z6/GDS6B.png",  # tavern
+    "GDS7A": "z7/GDS7A.png",  # mountain town at sunset
+    "GDS7B": "z7/GDS7B.png",  # tavern
+    "GDS7C": "z7/GDS7C.png",  # smithy
+    "GDS8A": "z8/GDS8A.png",  # castle in the canyon
+    "GDS8C": "z8/GDS8C.png",  # armourer
+    "GDS9A": "z9/GDS9A.png",  # town square with a fountain
+    "GDS9B": "z9/GDS9B.png",  # inn
+    "GDS9C": "z9/GDS9C.png",  # the merchant
 }
 # Share by which a master is moved toward the original's colours (the night redraw came out bright and harsh).
 MATCH = {"GDS1D": 0.6}
