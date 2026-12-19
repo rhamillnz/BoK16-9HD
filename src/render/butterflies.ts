@@ -27,6 +27,8 @@ import { skyLight } from './skyUniforms';
 /** How many butterflies flutter round the party, and the half-width of the box they wrap round the camera in. */
 export const BUTTERFLIES = 30;
 const BOX = 20;
+/** No butterfly comes closer to the camera than this (render units). */
+const NEAR = 7;
 
 const COLOURS = [
   [0.95, 0.93, 0.85], // cabbage white
@@ -72,14 +74,15 @@ export function createButterflies(count = BUTTERFLIES): THREE.InstancedMesh {
   const hz = mod(s3.z.mul(span).sub(cameraPosition.z), span).sub(BOX);
   m.positionNode = vec3(cameraPosition.x.add(hx), cameraPosition.y.sub(1.6), cameraPosition.z.add(hz)).add(wander);
   const reach = vec2(hx, hz).length();
-  // Fade at the box edge, and keep clear of the camera so none flaps across the lens.
+  // Fade at the box edge, and keep clear of the camera (where it actually is, loop included) so none looms large.
+  const near = vec2(hx.add(wander.x), hz.add(wander.z)).length();
   const fade = float(1)
     .sub(smoothstep(BOX * 0.7, BOX, reach))
-    .mul(step(3, reach));
+    .mul(step(NEAR, near));
   const flap = abs(sin(time.mul(k.mul(6).add(14)).add(k.mul(50))))
     .mul(0.85)
     .add(0.15);
-  m.scaleNode = vec2(flap.mul(0.5), float(0.38));
+  m.scaleNode = vec2(flap.mul(0.42), float(0.32));
   // Wings: an upper and a lower lobe each side of a thin body.
   const p = uv().sub(0.5).mul(2);
   const x = abs(p.x);
