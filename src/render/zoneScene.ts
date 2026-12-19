@@ -661,7 +661,11 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   }
   // Dust blowing over barren ground (new look), in the ground's own colour.
   if (pbr && barren && groundStrip) {
-    group.add(createWindDust(groundTint(toRGBA(groundStrip, palette)).multiply(new THREE.Color(0.75, 0.48, 0.36))));
+    // Over snow it is fine spindrift: white, not the red plain's ruddy grit.
+    const dust = snowy
+      ? new THREE.Color(0.85, 0.88, 0.93)
+      : groundTint(toRGBA(groundStrip, palette)).multiply(new THREE.Color(0.75, 0.48, 0.36));
+    group.add(createWindDust(dust));
     drawCalls++;
   }
   // Motes hanging in the still air underground (new look).

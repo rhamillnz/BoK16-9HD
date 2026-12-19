@@ -4,14 +4,17 @@ import {
   cameraPosition,
   float,
   fract,
+  mix,
   normalize,
   positionGeometry,
+  sin,
   smoothstep,
   step,
   time,
   vec2,
   vec3,
 } from 'three/tsl';
+import { snowCover } from './seasonUniforms';
 import { weatherLight } from './weatherUniforms';
 import { WEATHER_PRESETS, easeWeather, scheduledWeather, type WeatherAmounts, type WeatherKind } from './weatherPlan';
 
@@ -60,36 +63,46 @@ function rainMesh(): THREE.Mesh {
   const seed = attribute('seed', 'vec3');
   const corner = positionGeometry;
   // Fall position wraps through the box; x/z wrap in world space so drops stay put as the camera moves.
-  const t = fract(time.mul(1.7).add(seed.y));
+  // In the snowy zone (snowCover) the drops are snowflakes: slow, drifting, and falling with mist as well as rain.
+  const snow = snowCover;
+  const fall = weatherLight.rain.max(weatherLight.mist.mul(0.45).mul(snow));
+  const t = fract(time.mul(mix(float(1.7), float(0.16), snow)).add(seed.y));
   const wrap = (u: THREE.Node<'float'>, c: THREE.Node<'float'>) =>
     c.add(
       fract(u.sub(c.div(BOX)))
         .sub(0.5)
         .mul(BOX),
     );
-  const px = wrap(seed.x, cameraPosition.x).add(t.mul(-2.5)); // a little wind
+  const flutter = sin(time.mul(0.8).add(seed.x.mul(40)))
+    .mul(0.5)
+    .mul(snow);
+  const px = wrap(seed.x, cameraPosition.x).add(t.mul(-2.5)).add(flutter); // a little wind
   const pz = wrap(seed.z.mul(7.31).add(seed.x.mul(3.7)), cameraPosition.z);
   const py = cameraPosition.y.add(HEIGHT * 0.55).sub(t.mul(HEIGHT));
   // Only the first `rain` fraction of the drops is drawn (hashed by seed.z).
   const camDist = vec2(px.sub(cameraPosition.x), pz.sub(cameraPosition.z)).length();
-  const on = step(seed.z, weatherLight.rain).mul(step(2.5, camDist));
+  const on = step(seed.z, fall).mul(step(mix(float(2.5), float(1.2), snow), camDist));
   const away = normalize(vec2(px.sub(cameraPosition.x), pz.sub(cameraPosition.z)).add(vec2(0.0001, 0)));
   const right = vec2(away.y.negate(), away.x);
   // About a pixel and a half wide at any distance (rain blurs into hairlines), a little longer for the blur.
-  const width = camDist.mul(RAIN_PIXEL).mul(on);
-  const length = float(0.85).mul(on);
+  // Snowflakes: about six pixels across (soft-edged) at any distance, as tall as wide, and no slant.
+  const width = camDist.mul(mix(float(RAIN_PIXEL), float(RAIN_PIXEL * 4.6), snow)).mul(on);
+  const length = mix(float(0.85), width.mul(2), snow).mul(on);
+  const slant = float(0.1).mul(float(1).sub(snow));
   material.positionNode = vec3(
-    px.add(right.x.mul(corner.x).mul(width)).add(corner.y.mul(length).mul(0.1)),
+    px.add(right.x.mul(corner.x).mul(width)).add(corner.y.mul(length).mul(slant)),
     py.add(corner.y.mul(length)),
     pz.add(right.y.mul(corner.x).mul(width)),
   );
-  material.colorNode = vec3(0.66, 0.7, 0.76);
+  material.colorNode = mix(vec3(0.66, 0.7, 0.76), vec3(0.92, 0.94, 0.97), snow);
   // Faint, fading towards the streak's head and out towards the box edge so the wrap never shows.
   const edgeFade = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, camDist));
-  material.opacityNode = weatherLight.rain
-    .mul(0.28)
-    .mul(float(1).sub(corner.y.mul(0.7)))
-    .mul(edgeFade);
+  const streak = weatherLight.rain.mul(0.28).mul(float(1).sub(corner.y.mul(0.7)));
+  // Flakes are soft round dots (the quad's corner coordinates, x -1..1 and y 0..1, as a disc).
+  const flake = float(1)
+    .sub(smoothstep(0.4, 1, vec2(corner.x, corner.y.mul(2).sub(1)).length()))
+    .mul(0.95);
+  material.opacityNode = mix(streak, flake, snow).mul(edgeFade);
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
@@ -141,7 +154,7 @@ export class Weather {
     weatherLight.overcast.value = this.current.overcast;
     weatherLight.mist.value = this.current.mist;
     weatherLight.wet.value = this.current.wet;
-    this.rain.visible = this.current.rain > 0.01;
+    this.rain.visible = this.current.rain > 0.01 || (snowCover.value > 0 && this.current.mist > 0.01);
   }
 
   /** The current amounts (rain, overcast, mist, wet), for the ambience. */
