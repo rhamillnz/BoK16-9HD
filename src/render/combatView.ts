@@ -1,13 +1,14 @@
 import * as THREE from 'three/webgpu';
 import { toRGBA } from '../formats/bmx';
 import { isDead } from '../combat/rules';
-import { gridFor, currentFighter, isOver, HOSTILE_KINDS, type BattleState, type Fighter } from '../combat/battle';
+import { gridFor, currentFighter, isOver, type BattleState, type Fighter } from '../combat/battle';
 import type { GridPos } from '../combat/grid';
 import { cameraPlan, gridPointToWorld, worldToGridCell, type Point } from '../combat/layout';
 import type { CombatSprite } from '../combat/sprites';
 import { createBillboards } from './zoneScene';
 import { creatureModelName, FighterActor, loadPartyModel, partyModelName } from './fighterModels';
-import { FLIGHT, RELEASE, SpellFx, spellColor } from './spellFx';
+import { FLIGHT, RELEASE, SpellFx } from './spellFx';
+import { spellLook } from './spellLooks';
 
 const WORLD_SCALE = 100;
 /** Lift of the grid overlay above the ground, in BaK units. */
@@ -268,18 +269,14 @@ export class CombatView {
           const target = at(e.target);
           if (a && target && e.target !== e.caster) a.face(target);
           a?.act('cast');
-          const color = spellColor(e.kind, e.spell);
           const from = a?.object.position ?? at(e.caster);
           const to = (e.target === e.caster ? undefined : actorOf(e.target)?.object.position) ?? at(e.target);
           if (from) {
-            this.fx.gather(from, color);
-            if (HOSTILE_KINDS.includes(e.kind) && to && e.target !== e.caster) this.fx.bolt(from, to, color, !e.missed);
-            else if (HOSTILE_KINDS.includes(e.kind)) this.fx.burst(from, color);
-            else this.fx.aura(to ?? from, color);
-            for (const o of e.also ?? []) {
-              const p = actorOf(o.target)?.object.position ?? at(o.target);
-              if (p) this.fx.burst(p, color);
-            }
+            // Each spell's own look (spellLooks.ts): how it travels and what it does where it lands.
+            const also = (e.also ?? [])
+              .map((o) => actorOf(o.target)?.object.position ?? at(o.target))
+              .filter((p): p is THREE.Vector3 => !!p);
+            this.fx.cast(spellLook(e.kind, e.spellIndex), from, to ?? from, also, !e.missed);
           }
           const hostile =
             state.fighters.find((x) => x.id === e.caster)?.side !== state.fighters.find((x) => x.id === e.target)?.side;

@@ -20,7 +20,7 @@ import {
   staticSpellActive,
 } from '../src/game/spells';
 import { TICKS_PER_MINUTE } from '../src/game/state';
-import { powerChoices } from '../src/game/castControls';
+import { powerChoices, runCast } from '../src/game/castControls';
 import type { PartyState } from '../src/game/party';
 
 const spell = (o: Partial<SpellDef>): SpellDef => ({
@@ -522,5 +522,27 @@ describe('spell details from the manual (pp. 40, 54, 55)', () => {
     expect(laid.events[0]).toMatchObject({ kind: 'banish', killed: true });
     while (laid.turn.round === 1) laid = rest(laid)!;
     expect(laid.fighters.find((f) => f.id === 's')!.health).toBe(0);
+  });
+});
+
+describe('casting in the world', () => {
+  it('tells the renderer which spell was cast, and not when the cast is cancelled', async () => {
+    let p = party([mage(1, [2], 40)]);
+    const cast: number[] = [];
+    const host = (picks: number[]) => ({
+      spells: [spell({ index: 0 }), spell({ index: 1 }), LAMP],
+      getParty: () => p,
+      setParty: (n: PartyState) => {
+        p = n;
+      },
+      getTicks: () => 0,
+      canCast: () => true,
+      menu: async (_t: string, choices: string[]) => (choices.length ? (picks.shift() ?? -1) : -1),
+      onCast: (s: SpellDef) => cast.push(s.index),
+    });
+    expect(await runCast(host([1]), [])).toBeUndefined();
+    expect(cast).toEqual([]);
+    expect(await runCast(host([0, 0]), [])).toContain('Candle');
+    expect(cast).toEqual([2]);
   });
 });

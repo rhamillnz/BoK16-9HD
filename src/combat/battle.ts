@@ -238,6 +238,8 @@ export type BattleEvent =
       caster: string;
       target: string;
       spell: string;
+      /** The spell's index in SPELLS.DAT (its look in spellLooks.ts). */
+      spellIndex?: number;
       power: number;
       kind: CastKind;
       amount: number;
@@ -798,6 +800,7 @@ export function castSpell(
         caster: me.id,
         target: subject.id,
         spell: def.name,
+        spellIndex: def.index,
         power,
         kind,
         amount:

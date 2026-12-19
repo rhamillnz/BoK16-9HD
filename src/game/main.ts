@@ -1,9 +1,11 @@
 import { makeDialogEnv } from './dialogEnv';
 import * as THREE from 'three/webgpu';
+import { SpellFx } from '../render/spellFx';
+import { spellLook } from '../render/spellLooks';
 import { createStage } from '../render/stage';
 import { FlyCamera } from '../render/flyCamera';
 import { createSky, DOME_RADIUS } from '../render/sky';
-import { PartyController, NO_INPUT } from '../world/partyController';
+import { PartyController, NO_INPUT, WORLD_SCALE } from '../world/partyController';
 import { DEBUG_TIME_STEP, GameClock } from './clock';
 import { ResourceArchive } from '../formats/archive';
 import { parseFNT } from '../formats/fnt';
@@ -718,6 +720,9 @@ const openScreen = q.get('screen');
 if (openScreen) setTimeout(() => screens.open(openScreen), 4000);
 
 // Spells: V casts healing and light spells outside combat (combat casting lives in the fight panel, C).
+/** Effects of spells cast outside fights (lights, heals, sensing). */
+const worldFx = new SpellFx();
+scene.add(worldFx.group);
 const cast = installCast({
   spells: spellDefs,
   indoors: () => isUndergroundZone(zoneHost.current.zone),
@@ -738,6 +743,14 @@ const cast = installCast({
       objectItems,
     ),
   canCast: () => !screens.blocking && !encounters.busy && !travelling && !combat.active && !town.active && !flyMode,
+  // The spell's look plays a few steps ahead of the party, where the first-person camera sees it.
+  onCast: (spell) => {
+    const ahead = new THREE.Vector3();
+    camera.getWorldDirection(ahead);
+    ahead.setY(0).normalize().multiplyScalar(3).add(camera.position);
+    ahead.y = zoneHost.surfaceHeight(ahead.x * WORLD_SCALE, -ahead.z * WORLD_SCALE) / WORLD_SCALE;
+    worldFx.cast(spellLook('heal', spell.index), ahead, ahead);
+  },
   menu: (text, choices) =>
     new Promise((resolve) =>
       screens.showDialog({ text, displayStyle3: 0 }, choices, (r) => resolve(r.kind === 'choose' ? r.index : -1)),
@@ -938,6 +951,7 @@ renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  worldFx.tick(dt);
   updateUnderground(zoneHost.current.zone, currentLight(cast.lights, clock.state.ticks) !== undefined);
   if (flyMode) {
     fly.update(dt);

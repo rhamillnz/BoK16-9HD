@@ -34,6 +34,8 @@ export interface CastHost {
   onLight?(light: ActiveLight | undefined): void;
   /** The party is indoors (a dungeon, mine or sewer): Stardusk does not work there. */
   indoors?(): boolean;
+  /** A spell was cast (after its cost was paid): lets the renderer play its effect. */
+  onCast?(spell: SpellDef): void;
 }
 
 /** What a timed spell does, for the cast message (SPELLDOC). */
@@ -127,6 +129,7 @@ export async function runCast(host: CastHost, lights: ActiveLight[]): Promise<st
     host.onLight?.(currentLight(lights, host.getTicks()));
     message = `${caster.name} casts ${spell.name}. ${TIMED_EFFECT[spell.index] ?? 'The spell'} will last until ${formatTime(endTicks)}.`;
   }
+  host.onCast?.(spell);
   await host.menu(message, []);
   return message;
 }
