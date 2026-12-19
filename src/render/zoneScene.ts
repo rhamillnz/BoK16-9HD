@@ -3,6 +3,7 @@ import { chunkBillboards } from './cullMath';
 import { type PbrMaps, loadRockMaps, pbrRockRequested } from './pbrRock';
 import { createSlotMaterial } from './slotMaterial';
 import { buildShoreField, shoreTexture } from './shoreField';
+import { DEFAULT_SKIRT, buildSkirtGeometry } from './worldSkirt';
 import { buildYardGeometry, createYardMaterial, placedFootprints } from './buildingYards';
 import { BUILDING_MODELS } from './buildingMaterial';
 import {
@@ -19,7 +20,7 @@ import {
 import { toRGBA, type IndexedImage } from '../formats/bmx';
 import { Terrain } from '../formats/scx';
 import { EF_2D_OBJECT, type Face, type Model } from '../formats/tbl';
-import { angleToRadians } from '../formats/world';
+import { TILE_SIZE, angleToRadians } from '../formats/world';
 import {
   BARE_SCAN,
   BARREN_GROUND,
@@ -518,6 +519,7 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   const shoreEdges = pbr ? riverOutline(terrainBatches.get(Terrain.River)?.positions ?? []) : [];
   const shoreField = shoreEdges.length ? buildShoreField(shoreEdges) : undefined;
   const shore = shoreField ? { field: shoreField, texture: shoreTexture(shoreField) } : undefined;
+  let groundMaterial: THREE.Material | undefined;
   for (const [strip, batch] of terrainBatches) {
     const src = zone.terrain[strip];
     if (!src) continue;
@@ -547,6 +549,23 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
                   ? createScanTerrainMaterial(map, strip, bareScans[BARE_SCAN[strip]!.maps], BARE_SCAN[strip]!.tile)
                   : createTerrainMaterial(map, strip);
     addMesh(batch, material, `terrain${strip}`);
+    if (strip === Terrain.Ground) groundMaterial = material;
+  }
+  // Ground beyond the zone's tiles (new look), so the land runs on into the haze instead of ending in mid-air.
+  if (pbr && groundMaterial) {
+    const heights = buildHeightField(collectTerrainTriangles(zone));
+    const skirt = buildSkirtGeometry(
+      zone.tiles,
+      (x, z) => heights.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE,
+      { ...DEFAULT_SKIRT, tileSize: TILE_SIZE / WORLD_SCALE, uvSpan: TERRAIN_TEXTURE_SPAN / WORLD_SCALE },
+    );
+    if (skirt) {
+      const mesh = new THREE.Mesh(skirt, groundMaterial);
+      mesh.name = 'skirt';
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      drawCalls++;
+    }
   }
   // Verges and ditches beside the cart roads (?pbr=1), drawn before the roads so a road covers a neighbour's verge.
   if (meadowMaps && roadQuads.length) {
