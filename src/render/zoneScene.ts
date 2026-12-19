@@ -10,6 +10,7 @@ import { CHIMNEY_TOPS, createChimneySmoke, smokingChimneys } from './chimneySmok
 import { buildLitterGeometry, createLitterMaterial, hasLitter, litterSpots } from './treeLitter';
 import { type FireflySite, createFireflies } from './fireflies';
 import { createButterflies } from './butterflies';
+import { createBirds } from './birds';
 import { CAVE_DUST, createWindDust } from './windDust';
 import { deadwoodMeshes, deadwoodPlacements } from './deadwood';
 import { BUILDING_MODELS } from './buildingMaterial';
@@ -673,6 +674,11 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
         }
       }
     }
+  }
+  // Birds wheeling high over every outdoor zone, red worlds included (new look).
+  if (pbr && terrainBatches.size) {
+    group.add(createBirds());
+    drawCalls++;
   }
   // Chimney smoke over the town buildings (new look).
   if (pbr && overrides) {
