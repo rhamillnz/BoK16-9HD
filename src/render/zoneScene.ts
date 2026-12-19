@@ -573,9 +573,11 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
                   ? snowMaps
                     ? createIceMaterial(loadRockMaps('lake_ice'), shore)
                     : createWaterMaterial(map, shore)
-                  : bareScans && BARE_SCAN[strip]
-                    ? createScanTerrainMaterial(map, strip, bareScans[BARE_SCAN[strip]!.maps], BARE_SCAN[strip]!.tile)
-                    : createTerrainMaterial(map, strip);
+                  : snowMaps && (strip === Terrain.Bank || strip === Terrain.Sand)
+                    ? createSnowGroundMaterial(undefined, snowMaps) // no strip tint: its stripes showed through
+                    : bareScans && BARE_SCAN[strip]
+                      ? createScanTerrainMaterial(map, strip, bareScans[BARE_SCAN[strip]!.maps], BARE_SCAN[strip]!.tile)
+                      : createTerrainMaterial(map, strip);
     addMesh(batch, material, `terrain${strip}`);
     if (strip === Terrain.Ground) groundMaterial = material;
   }
