@@ -129,7 +129,7 @@ export const SPELL_LOOKS: Readonly<Record<number, SpellLook>> = {
   // A golden tether that drags the enemy in.
   30: { travel: 'tether', impact: 'rise', color: 0xffcf40, core: 0xfff4c0, flash: 2 },
   // Grey fog round an enemy caster's head.
-  31: { travel: 'orb', impact: 'swirl', color: 0x9aa0b0, core: 0xe8ecf4, intensity: 1.4 },
+  31: { travel: 'orb', impact: 'swirl', color: 0x8a909c, core: 0xe8ecf4, intensity: 1.4, dark: true },
   // A column of pure light that unmakes the dead.
   32: { travel: 'none', impact: 'column', color: 0xfffbe8, core: 0xffffff, size: 1.3, flash: 8 },
   // Ribbons of blue light binding the party.
@@ -141,7 +141,7 @@ export const SPELL_LOOKS: Readonly<Record<number, SpellLook>> = {
   // A commanding violet sigil that drives a creature off.
   41: { travel: 'none', impact: 'column', color: 0xa050ff, core: 0xf0d8ff, flash: 4 },
   // Crimson life pulled out of the enemy into the caster.
-  42: { travel: 'reverse', impact: 'swirl', color: 0xc0102a, core: 0xff9090, intensity: 1.3, flash: 3 },
+  42: { travel: 'reverse', impact: 'swirl', color: 0xc0102a, core: 0xff9090, intensity: 1.3, flash: 3, helix: 0.3 },
   // Homing skulls of sickly green fire.
   44: { travel: 'homing', impact: 'explode', color: 0x7aff3a, core: 0xeaffc0, intensity: 1.2, flash: 4 },
 };
