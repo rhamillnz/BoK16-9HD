@@ -6,6 +6,7 @@ import { buildShoreField, shoreTexture } from './shoreField';
 import { DEFAULT_SKIRT, buildSkirtGeometry, skirtGroves, skirtHeight } from './worldSkirt';
 import { FOG_FAR } from './sky';
 import { buildYardGeometry, createYardMaterial, placedFootprints } from './buildingYards';
+import { CHIMNEY_TOPS, createChimneySmoke, smokingChimneys } from './chimneySmoke';
 import { BUILDING_MODELS } from './buildingMaterial';
 import {
   Fn,
@@ -582,6 +583,27 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
       verges.receiveShadow = true;
       verges.renderOrder = -1;
       group.add(verges);
+      drawCalls++;
+    }
+  }
+  // Chimney smoke over the town buildings (new look).
+  if (pbr && overrides) {
+    const tops: THREE.Vector3[] = [];
+    for (const [name, placements] of overridePlacements) {
+      const top = CHIMNEY_TOPS[name];
+      const model = top && overrides.models.get(name);
+      if (!top || !model) continue;
+      model.updateMatrixWorld(true);
+      let src: THREE.Object3D | undefined;
+      model.traverse((o) => {
+        if (!src && (o as THREE.Mesh).isMesh) src = o;
+      });
+      const local = new THREE.Vector3(...top).applyMatrix4(src?.matrixWorld ?? model.matrixWorld);
+      for (const p of placements) tops.push(local.clone().applyMatrix4(p));
+    }
+    const smoke = createChimneySmoke(smokingChimneys(tops));
+    if (smoke) {
+      group.add(smoke);
       drawCalls++;
     }
   }
