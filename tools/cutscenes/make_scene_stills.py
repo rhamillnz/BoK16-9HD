@@ -33,6 +33,13 @@ STILLS = {
     "GDS1B": "z1/GDS1B.png",  # the inn
     "GDS1C": "z1/GDS1C.png",  # the shop
     "GDS1D": "z1/GDS1D.png",  # village by night
+    "GDS2A": "z2/GDS2A.png",  # castle at sunset
+    "GDS2B": "z2/GDS2B.png",  # the woman in the pink robe
+    "GDS2C": "z2/GDS2C.png",  # tavern
+    "GDS2D": "z2/GDS2D.png",  # decorated chamber
+    "GDS2E": "z2/GDS2E.png",  # door in the cave
+    "GDS2F": "z2/GDS2F.png",  # armourer
+    "GDS2G": "z2/GDS2G.png",  # storeroom
 }
 # Share by which a master is moved toward the original's colours (the night redraw came out bright and harsh).
 MATCH = {"GDS1D": 0.6}
@@ -53,7 +60,8 @@ def main() -> None:
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
 
-    index = {e["gds"]: e["hash"] for e in json.load(open(args.scenes / "index.json"))}
+    # GDS names come back in later chapters with other pictures: these are chapter 1's.
+    index = {e["gds"]: e["hash"] for e in json.load(open(args.scenes / "index.json")) if e["chapter"] == 1}
     OUT.mkdir(parents=True, exist_ok=True)
     built = []
     for gds, master in STILLS.items():
