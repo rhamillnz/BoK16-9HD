@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { chunkBillboards } from './cullMath';
-import { loadRockMaps, pbrRockRequested } from './pbrRock';
+import { type PbrMaps, loadRockMaps, pbrRockRequested } from './pbrRock';
 import {
   Fn,
   attribute,
@@ -16,7 +16,13 @@ import { toRGBA, type IndexedImage } from '../formats/bmx';
 import { Terrain } from '../formats/scx';
 import { EF_2D_OBJECT, type Face, type Model } from '../formats/tbl';
 import { angleToRadians } from '../formats/world';
-import { createGrassGroundMaterial, createTerrainMaterial } from './terrainMaterial';
+import {
+  BARE_SCAN,
+  type BareScan,
+  createGrassGroundMaterial,
+  createScanTerrainMaterial,
+  createTerrainMaterial,
+} from './terrainMaterial';
 import { createWaterMaterial } from './waterMaterial';
 import { createHillMaterial } from './hillMaterial';
 import { stripAcross, stripDirection } from './zoneStrip';
@@ -471,6 +477,10 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   const cliffFoot = cliffFootField ? { field: cliffFootField, texture: cliffFootTexture(cliffFootField) } : undefined;
   const meadowMaps = pbr ? loadRockMaps('meadow_ground') : undefined;
   const dirtMaps = pbr ? loadRockMaps('dirt_road') : undefined;
+  // Dirt, sand and bank strips (the new look): the strip's colour with a scan's detail.
+  const bareScans: Record<BareScan, PbrMaps> | undefined = dirtMaps
+    ? { dirt_road: dirtMaps, river_mud: loadRockMaps('river_mud') }
+    : undefined;
   const roadMaps: RoadMaps | undefined =
     pbr && dirtMaps
       ? { dirt: dirtMaps, gravel: loadRockMaps('gravel_road'), cobble: loadRockMaps('cobble_road') }
@@ -514,7 +524,9 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
               )
             : strip === Terrain.River
               ? createWaterMaterial(map)
-              : createTerrainMaterial(map, strip);
+              : bareScans && BARE_SCAN[strip]
+                ? createScanTerrainMaterial(map, strip, bareScans[BARE_SCAN[strip]!.maps], BARE_SCAN[strip]!.tile)
+                : createTerrainMaterial(map, strip);
     addMesh(batch, material, `terrain${strip}`);
   }
   // Verges and ditches beside the cart roads (?pbr=1), drawn before the roads so a road covers a neighbour's verge.

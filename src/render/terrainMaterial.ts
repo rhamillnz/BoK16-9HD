@@ -56,6 +56,49 @@ export function createTerrainMaterial(map: THREE.Texture, strip: number): THREE.
   return material;
 }
 
+/** Scans the bare ground strips borrow in the new look. */
+export type BareScan = 'dirt_road' | 'river_mud';
+
+/** Per bare strip (by Terrain number: 4 dirt, 6 sand, 7 bank): its scan and the scan's repeat in render units. */
+export const BARE_SCAN: Partial<Record<number, { maps: BareScan; tile: number }>> = {
+  4: { maps: 'dirt_road', tile: 3 },
+  6: { maps: 'dirt_road', tile: 1.5 },
+  7: { maps: 'river_mud', tile: 3 },
+};
+
+/**
+ * Bare ground strips (dirt, sand, banks) in the new look: the strip's own colour from a coarse mip (so its pixel
+ * checkerboard is gone), with a generated scan's detail, ambient occlusion, roughness and a fine bump over it, and
+ * the same warm/cool patches and slope shading as the plain terrain.
+ */
+export function createScanTerrainMaterial(
+  map: THREE.Texture,
+  strip: number,
+  scan: PbrMaps,
+  tile: number,
+  bump = 0.03,
+): THREE.MeshStandardNodeMaterial {
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
+  const p = positionWorld.xz.add(vec2(strip * 17.3, strip * 5.1));
+  const layers = smoothstep(0.3, 0.7, mx_noise_float(p.mul(0.045).add(2.1)).mul(0.5).add(0.5));
+  const colour = groundSample(scan.basecolor, tile, layers);
+  material.colorNode = Fn(() => {
+    const base = texture(map, uv()).level(float(8)).rgb.mul(1.25);
+    const patch = mx_noise_float(p.mul(TERRAIN_PATCH_SCALE).add(31.7));
+    const tint = vec3(1.0, 1.0, 1.0).add(vec3(0.07, 0.03, -0.06).mul(patch));
+    const detailed = base
+      .mul(colourDetail(scan.basecolor, colour))
+      .mul(groundSample(scan.ao, tile, layers).r.mul(0.4).add(0.6))
+      .mul(tint)
+      .mul(float(1).add(patch.mul(0.14)));
+    const slope = float(1).sub(normalWorld.y.abs());
+    return detailed.mul(float(1).sub(smoothstep(SLOPE_START, SLOPE_END, slope).mul(SLOPE_DARKEN)));
+  })();
+  material.normalNode = bumpedNormal(groundSample(scan.height, tile, layers).r.mul(bump));
+  material.roughnessNode = groundSample(scan.roughness, tile, layers).r.mul(0.3).add(0.65);
+  return material;
+}
+
 /** Grass colours (linear) the ground drifts towards: sun-dried straw and dark, lush clover. */
 const DRY_GRASS = vec3(0.24, 0.2, 0.065);
 const LUSH_GRASS = vec3(0.03, 0.1, 0.02);
@@ -108,10 +151,13 @@ export function createGrassGroundMaterial(
     // Dry, sunny patches and dark lush hollows, at two scales so the meadow never looks uniform.
     const dry = smoothstep(0.55, 0.85, macro.mul(0.6).add(small.mul(0.4)));
     const lush = smoothstep(0.6, 0.9, float(1).sub(patch).mul(0.7).add(small.mul(0.3)));
+    // How green the zone's ground is: 1 for meadows, 0 for red, grey or sandy worlds, which keep their own colour
+    // instead of drifting towards straw and clover and sprouting daisies.
+    const green = smoothstep(0.36, 0.42, base.g.div(base.r.add(base.g).add(base.b).max(0.001)));
     // The VGA ground green is dark in linear light: lift it towards the grass blades' brightness.
     let grass = base.mul(1.45);
-    grass = mix(grass, DRY_GRASS, dry.mul(0.7));
-    grass = mix(grass, LUSH_GRASS, lush.mul(0.45));
+    grass = mix(grass, DRY_GRASS, dry.mul(0.7).mul(green));
+    grass = mix(grass, LUSH_GRASS, lush.mul(0.45).mul(green));
     grass =
       meadow && meadowColour && meadowAo
         ? grass.mul(mix(vec3(1), colourDetail(meadow.basecolor, meadowColour), 0.85)).mul(meadowAo.mul(0.4).add(0.6))
@@ -120,7 +166,7 @@ export function createGrassGroundMaterial(
     const cluster = smoothstep(0.55, 0.8, mx_noise_float(p.mul(0.25).add(17.0)).mul(0.5).add(0.5));
     const speck = smoothstep(0.8, 0.88, mx_noise_float(p.mul(6.0).add(2.7)).mul(0.5).add(0.5)).mul(cluster);
     const flower = mix(FLOWER_WHITE, FLOWER_YELLOW, step(0.5, mx_noise_float(p.mul(3.1)).mul(0.5).add(0.5)));
-    grass = mix(grass, flower, speck.mul(0.8));
+    grass = mix(grass, flower, speck.mul(0.8).mul(green));
     if (foot) {
       const raw = cliffFootDist(foot.field);
       const d = raw.add(footWobble().mul(1.6));
