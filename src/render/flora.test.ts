@@ -110,3 +110,25 @@ describe('barren ground', () => {
     expect(b.density.foot).toBe(DEFAULT_FLORA.density.foot);
   });
 });
+
+describe('barren stones', () => {
+  it('only stones are barren-only, and they are never flowers', async () => {
+    const { FLORA, FLOWER_MODELS } = await import('./flora');
+    const stones = FLORA.filter((f) => f.barrenOnly);
+    expect(stones.length).toBeGreaterThan(0);
+    for (const s of stones) {
+      expect(s.model).toMatch(/^(pebble|stone_rock)\d$/);
+      expect(FLOWER_MODELS.has(s.model)).toBe(false);
+    }
+  });
+
+  it('tints stones towards the ground colour', async () => {
+    const { groundTint } = await import('./floraField');
+    const red = groundTint([200, 80, 40, 255, 180, 70, 30, 255]);
+    expect(red.r).toBeCloseTo(1);
+    expect(red.g).toBeLessThan(0.8);
+    expect(red.b).toBeLessThan(red.g);
+    const grey = groundTint([90, 90, 90, 255]);
+    expect(grey.g).toBeCloseTo(1);
+  });
+});

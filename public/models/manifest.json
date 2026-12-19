@@ -130,6 +130,12 @@
     "tgf_yarrow": { "file": "nature/tg/flora/yarrow.glb" },
     "tgf_aster": { "file": "nature/tg/flora/aster.glb" },
     "tgf_reed": { "file": "nature/tg/flora/reed.glb" },
+    "pebble1": { "file": "nature/tg/stones/pebble1.glb" },
+    "pebble2": { "file": "nature/tg/stones/pebble2.glb" },
+    "pebble3": { "file": "nature/tg/stones/pebble3.glb" },
+    "pebble4": { "file": "nature/tg/stones/pebble4.glb" },
+    "stone_rock1": { "file": "nature/tg/stones/stone_rock1.glb" },
+    "stone_rock2": { "file": "nature/tg/stones/stone_rock2.glb" },
     "tgf_hairgrass": { "file": "nature/tg/flora/hairgrass.glb" },
     "tgf_heather": { "file": "nature/tg/flora/heather.glb" },
     "tgf_gorse": { "file": "nature/tg/flora/gorse.glb" }

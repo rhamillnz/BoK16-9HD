@@ -22,6 +22,8 @@ export interface FloraSpecies {
   patch: number;
   /** Shrub meshes (heather, gorse) are coloured by their textures, the close-up plants per vertex. */
   shrub?: boolean;
+  /** Loose stones (tools/blender/pebbles.py, own material): only on barren ground, where they stand in for plants. */
+  barrenOnly?: boolean;
 }
 
 export const FLORA: readonly FloraSpecies[] = [
@@ -43,6 +45,21 @@ export const FLORA: readonly FloraSpecies[] = [
     patch: 6,
   },
   { model: 'tgf_reed', habitats: { shore: 1.6 }, scale: [0.75, 1.2], patch: 6 },
+  // Barren worlds: patches of loose stones, the odd knee-high rock among them.
+  ...[1, 2, 3, 4].map((i): FloraSpecies => ({
+    model: `pebble${i}`,
+    habitats: { meadow: 1.4, foot: 1, verge: 0.5 },
+    scale: [0.7, 1.8],
+    patch: 6,
+    barrenOnly: true,
+  })),
+  ...[1, 2].map((i): FloraSpecies => ({
+    model: `stone_rock${i}`,
+    habitats: { meadow: 0.3, foot: 0.6 },
+    scale: [0.7, 1.4],
+    patch: 12,
+    barrenOnly: true,
+  })),
 ];
 
 /** Candidate sites per square unit (meadow, ledge) and how much of a habitat the patches cover. */
@@ -88,7 +105,8 @@ export function barrenFlora(o: Omit<FloraOptions, 'seed'>): Omit<FloraOptions, '
   return {
     density: {
       ...o.density,
-      meadow: o.density.meadow * 0.3,
+      // More sites than the plants alone would get: most go to loose stones (barrenOnly), ferns stay sparse.
+      meadow: o.density.meadow * 0.9,
       verge: o.density.verge * 0.5,
       ledge: o.density.ledge * 0.7,
     },

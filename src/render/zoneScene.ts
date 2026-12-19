@@ -47,7 +47,7 @@ import { HILL_FOLIAGE, applyInstanceColors, isPlantModel, styleInstances, treeOv
 import { applyScatterRockMaterial } from './scatterRockMaterial';
 import { DEFAULT_TUFTS, createTuftField } from './ledgeTufts';
 import { DEFAULT_FLORA, FLORA, FLOWER_MODELS, GREEN_SHARE_MIN, barrenFlora, greenShare, quadSides } from './flora';
-import { type FloraLods, createFloraField, floraLods } from './floraField';
+import { type FloraLods, createFloraField, floraLods, groundTint, stoneLods } from './floraField';
 import { ROAD_STONES } from './roadStones';
 import {
   DEFAULT_SCATTER,
@@ -756,10 +756,13 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   // TreeGen ground flora (the new look): ferns, heather, wildflowers, reeds and grass clumps on the meadow, the ledges
   // and tops, the verges and the river bank, streamed around the view.
   const floraModels = new Map<string, FloraLods>();
+  // Loose stones on barren ground take on the ground's own colour (red worlds get red stones).
+  const stoneTint = barren && groundStrip ? groundTint(toRGBA(groundStrip, palette)) : new THREE.Color(1, 1, 1);
   for (const f of FLORA) {
     if (barren && FLOWER_MODELS.has(f.model)) continue;
+    if (f.barrenOnly && !barren) continue;
     const scene = overrides?.models.get(f.model);
-    if (scene) floraModels.set(f.model, floraLods(scene, !f.shrub));
+    if (scene) floraModels.set(f.model, f.barrenOnly ? stoneLods(scene, stoneTint) : floraLods(scene, !f.shrub));
   }
   if (pbr && floraModels.size) {
     const heights = buildHeightField(collectTerrainTriangles(zone));

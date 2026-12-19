@@ -40,6 +40,46 @@ export function floraLods(scene: THREE.Object3D, vertexColors = true): FloraLods
   return { lod0, lod1: lod1.length ? lod1 : lod0 };
 }
 
+/**
+ * The two levels of a loose stone (tools/blender/pebbles.py), keeping its own textured material but with a copy
+ * tinted by `tint` (the source scene's material is shared with every other user of the model).
+ */
+export function stoneLods(scene: THREE.Object3D, tint: THREE.Color): FloraLods {
+  scene.updateMatrixWorld(true);
+  const pick = (name: string) => {
+    const out: THREE.Mesh[] = [];
+    scene.getObjectByName(name)?.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const copy = mesh.clone();
+      const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
+      // The stone texture is a dark damp grey; dry stone on open ground is paler.
+      mat.color.multiply(tint).multiplyScalar(1.6);
+      copy.material = mat;
+      copy.matrixWorld.copy(mesh.matrixWorld);
+      out.push(copy);
+    });
+    return out;
+  };
+  const lod0 = pick('LOD0');
+  const lod1 = pick('LOD1');
+  return { lod0, lod1: lod1.length ? lod1 : lod0 };
+}
+
+/** Tint from an image's average colour: its hue at full brightness, a third of the way back to white. */
+export function groundTint(rgba: ArrayLike<number>): THREE.Color {
+  let r = 0,
+    g = 0,
+    b = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    r += rgba[i]!;
+    g += rgba[i + 1]!;
+    b += rgba[i + 2]!;
+  }
+  const top = Math.max(r, g, b, 1);
+  return new THREE.Color(r / top, g / top, b / top).lerp(new THREE.Color(1, 1, 1), 0.35);
+}
+
 export interface FloraSources {
   /** Ground (meadow) triangles and hill triangles, render-space x,y,z triples. */
   meadow?: Float32Array;
