@@ -92,3 +92,21 @@ describe('flora placement', () => {
     expect(floraPlants(sites, opts)).toEqual(plants);
   });
 });
+
+describe('barren ground', () => {
+  it('measures the share of green in an image', async () => {
+    const { greenShare, GREEN_SHARE_MIN } = await import('./flora');
+    const px = (r: number, g: number, b: number) => [r, g, b, 255];
+    expect(greenShare([...px(40, 90, 30), ...px(50, 100, 30)])).toBeGreaterThan(GREEN_SHARE_MIN);
+    expect(greenShare([...px(140, 60, 40), ...px(120, 50, 30)])).toBeLessThan(GREEN_SHARE_MIN);
+    expect(greenShare([...px(100, 100, 100)])).toBeLessThan(GREEN_SHARE_MIN);
+  });
+  it('thins the open plain and verges but keeps banks and the cliff foot', async () => {
+    const { barrenFlora, DEFAULT_FLORA } = await import('./flora');
+    const b = barrenFlora(DEFAULT_FLORA);
+    expect(b.density.meadow).toBeLessThan(DEFAULT_FLORA.density.meadow);
+    expect(b.density.verge).toBeLessThan(DEFAULT_FLORA.density.verge);
+    expect(b.density.shore).toBe(DEFAULT_FLORA.density.shore);
+    expect(b.density.foot).toBe(DEFAULT_FLORA.density.foot);
+  });
+});

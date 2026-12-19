@@ -42,7 +42,7 @@ import { detailHill, type DetailedHill } from './hillDetail';
 import { HILL_FOLIAGE, applyInstanceColors, isPlantModel, styleInstances, treeOverrideName } from './treeStyle';
 import { applyScatterRockMaterial } from './scatterRockMaterial';
 import { DEFAULT_TUFTS, createTuftField } from './ledgeTufts';
-import { DEFAULT_FLORA, FLORA, quadSides } from './flora';
+import { DEFAULT_FLORA, FLORA, FLOWER_MODELS, GREEN_SHARE_MIN, barrenFlora, greenShare, quadSides } from './flora';
 import { type FloraLods, createFloraField, floraLods } from './floraField';
 import { ROAD_STONES } from './roadStones';
 import {
@@ -713,8 +713,12 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
 
   // TreeGen ground flora (the new look): ferns, heather, wildflowers, reeds and grass clumps on the meadow, the ledges
   // and tops, the verges and the river bank, streamed around the view.
+  // Red, grey or sandy worlds get no meadow flowers and thinner ferns.
+  const groundStrip = zone.terrain[Terrain.Ground];
+  const barren = !!groundStrip && greenShare(toRGBA(groundStrip, palette)) < GREEN_SHARE_MIN;
   const floraModels = new Map<string, FloraLods>();
   for (const f of FLORA) {
+    if (barren && FLOWER_MODELS.has(f.model)) continue;
     const scene = overrides?.models.get(f.model);
     if (scene) floraModels.set(f.model, floraLods(scene, !f.shrub));
   }
@@ -749,7 +753,7 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
             : undefined,
         },
         floraModels,
-        { ...DEFAULT_FLORA, seed: zone.zone },
+        { ...(barren ? barrenFlora(DEFAULT_FLORA) : DEFAULT_FLORA), seed: zone.zone },
       ),
     );
     drawCalls += 2;

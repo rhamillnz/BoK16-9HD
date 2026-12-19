@@ -58,6 +58,44 @@ export const DEFAULT_FLORA: Omit<FloraOptions, 'seed'> = {
   cover: { meadow: 0.5, ledge: 0.72, verge: 0.65, shore: 0.6, foot: 0.8 },
 };
 
+/** Flowering species: left out where the ground is not green (red, grey or sandy worlds). */
+export const FLOWER_MODELS: ReadonlySet<string> = new Set([
+  'tgf_daisy',
+  'tgf_poppy',
+  'tgf_bluebell',
+  'tgf_yarrow',
+  'tgf_aster',
+]);
+
+/** Below this share of green in the ground's average colour, a zone counts as barren (matches the ground shader). */
+export const GREEN_SHARE_MIN = 0.38;
+
+/** Green's share (g / (r + g + b)) of an RGBA image's average colour. */
+export function greenShare(rgba: ArrayLike<number>): number {
+  let r = 0,
+    g = 0,
+    b = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    r += rgba[i]!;
+    g += rgba[i + 1]!;
+    b += rgba[i + 2]!;
+  }
+  return g / Math.max(1, r + g + b);
+}
+
+/** Flora for barren ground: sparse ferns and heath on the open plain, the banks and ledges kept. */
+export function barrenFlora(o: Omit<FloraOptions, 'seed'>): Omit<FloraOptions, 'seed'> {
+  return {
+    density: {
+      ...o.density,
+      meadow: o.density.meadow * 0.3,
+      verge: o.density.verge * 0.5,
+      ledge: o.density.ledge * 0.7,
+    },
+    cover: o.cover,
+  };
+}
+
 /** Smooth value noise in [0, 1] on a grid of `cell`, seeded. */
 export function patchNoise(x: number, z: number, cell: number, seed: number): number {
   const gx = x / cell,
