@@ -8,6 +8,7 @@ import { FOG_FAR } from './sky';
 import { buildYardGeometry, createYardMaterial, placedFootprints } from './buildingYards';
 import { CHIMNEY_TOPS, createChimneySmoke, smokingChimneys } from './chimneySmoke';
 import { buildLitterGeometry, createLitterMaterial, hasLitter, litterSpots } from './treeLitter';
+import { type FireflySite, createFireflies } from './fireflies';
 import { BUILDING_MODELS } from './buildingMaterial';
 import {
   Fn,
@@ -606,6 +607,30 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
         group.add(mesh);
         drawCalls++;
       }
+    }
+  }
+  // Fireflies round the trees and along the river banks after dusk (new look, green zones).
+  if (pbr && !barren) {
+    const heights = buildHeightField(collectTerrainTriangles(zone));
+    const groundAt = (x: number, z: number) => heights.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE;
+    const sites: FireflySite[] = [];
+    for (const [name, placements] of overridePlacements) {
+      if (!hasLitter(name)) continue;
+      for (const spot of litterSpots(placements))
+        for (const a of [0.7, 2.3, 3.8, 5.4]) {
+          const x = spot.x + Math.cos(a + spot.x) * spot.r,
+            z = spot.z + Math.sin(a + spot.z) * spot.r;
+          sites.push({ x, y: groundAt(x, z), z });
+        }
+    }
+    const river = terrainBatches.get(Terrain.River)?.positions ?? [];
+    if (river.length)
+      for (const p of shoreSpots(riverOutline(river), 5, 0.6, 0.5, 2.5, zone.zone + 11))
+        sites.push({ x: p.x, y: groundAt(p.x, p.z), z: p.z });
+    const flies = createFireflies(sites);
+    if (flies) {
+      group.add(flies);
+      drawCalls++;
     }
   }
   // Chimney smoke over the town buildings (new look).
