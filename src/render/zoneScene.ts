@@ -757,13 +757,14 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   }
   // Underground (no terrain strips): a damp stone-floor scan on every floor (new look).
   const floorMaps = pbr && terrainBatches.size === 0 ? loadRockMaps('cave_floor') : undefined;
+  const wallMaps = floorMaps ? loadRockMaps('cliff_rock') : undefined;
   for (const [image, batch] of slotBatches) {
     const src = slotImages[image];
     const map = overrides?.slotTextures.get(image) ?? (src ? imageTexture(src, palette, false) : null);
     addMesh(
       batch,
       pbr
-        ? createSlotMaterial(map, floorMaps)
+        ? createSlotMaterial(map, floorMaps, wallMaps)
         : new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.9, side: THREE.DoubleSide }),
       `slot${image}`,
     );

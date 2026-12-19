@@ -19,6 +19,14 @@ describe('slot material (new look)', () => {
     expect(m.normalNode).toBeTruthy();
     expect(m.roughnessNode).toBeTruthy();
   });
+  it('lays a rock scan over walls and ceilings as well when given one', () => {
+    const t = () => new THREE.Texture();
+    const maps = () => ({ basecolor: t(), height: t(), roughness: t(), ao: t() });
+    const floorOnly = createSlotMaterial(new THREE.Texture(), maps());
+    const both = createSlotMaterial(new THREE.Texture(), maps(), maps());
+    expect(both.colorNode).toBeTruthy();
+    expect(both.colorNode).not.toBe(floorOnly.colorNode);
+  });
   it('falls back to a plain rough surface without an image', () => {
     const m = createSlotMaterial(null);
     expect(m.roughness).toBe(0.9);
