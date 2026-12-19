@@ -59,6 +59,8 @@ describe('cutscene frame list', () => {
     expect(remakeCutsceneUrl('18f3df55')).toBe('/cutscenes/18f3df55.png');
     expect(REMAKE_CUTSCENE_FRAMES.has('18f3df55')).toBe(true);
     expect(REMAKE_CUTSCENE_FRAMES.has('054b0c6d')).toBe(false);
+    expect(REMAKE_CUTSCENE_FRAMES.has('d9b4de55')).toBe(true); // C12
+    expect(REMAKE_CUTSCENE_FRAMES.has('430a5d05')).toBe(false); // C12's black frame
     expect(remakeCutscenesEnabled('')).toBe(true);
     expect(remakeCutscenesEnabled('?cutscenes=original')).toBe(false);
   });
