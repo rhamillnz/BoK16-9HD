@@ -3,6 +3,8 @@ import { chunkBillboards } from './cullMath';
 import { type PbrMaps, loadRockMaps, pbrRockRequested } from './pbrRock';
 import { createSlotMaterial } from './slotMaterial';
 import { buildShoreField, shoreTexture } from './shoreField';
+import { buildYardGeometry, createYardMaterial, placedFootprints } from './buildingYards';
+import { BUILDING_MODELS } from './buildingMaterial';
 import {
   Fn,
   attribute,
@@ -560,6 +562,28 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
       verges.receiveShadow = true;
       verges.renderOrder = -1;
       group.add(verges);
+      drawCalls++;
+    }
+  }
+  // Trodden yards round the town buildings (new look): bare earth at the walls, patchy a couple of units out.
+  const yardPrints =
+    pbr && dirtMaps && overrides
+      ? [...overridePlacements].flatMap(([name, placements]) =>
+          BUILDING_MODELS.has(name)
+            ? placedFootprints(new THREE.Box3().setFromObject(overrides.models.get(name)!), placements)
+            : [],
+        )
+      : [];
+  if (yardPrints.length) {
+    const heights = buildHeightField(collectTerrainTriangles(zone));
+    const yardHeight = (x: number, z: number) => heights.getHeight(x * WORLD_SCALE, -z * WORLD_SCALE) / WORLD_SCALE;
+    const yards = buildYardGeometry(yardPrints, yardHeight);
+    if (yards) {
+      const mesh = new THREE.Mesh(yards, createYardMaterial(dirtMaps!));
+      mesh.name = 'yards';
+      mesh.receiveShadow = true;
+      mesh.renderOrder = -1;
+      group.add(mesh);
       drawCalls++;
     }
   }
