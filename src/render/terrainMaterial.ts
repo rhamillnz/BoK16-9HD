@@ -102,6 +102,36 @@ export function createScanTerrainMaterial(
   return material;
 }
 
+/** Snow-covered ground (zone 6 in the new look): one repeat of the snow scan, in render units. */
+export const SNOW_TILE = 4;
+/** Cool tint of snow away from the sun (linear multiplier). */
+const SNOW_SHADE = vec3(0.86, 0.92, 1.0);
+
+/**
+ * Open ground under snow (the new look): the generated snow scan's own near-white colour (the zone's blue-grey
+ * strip colour only tints it slightly), soft drifts from broad noise, a cooler tint on slopes, and the scan's
+ * fine relief and roughness so low sun picks out the wind ripples.
+ */
+export function createSnowGroundMaterial(map: THREE.Texture, scan: PbrMaps): THREE.MeshStandardNodeMaterial {
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.8, metalness: 0, side: THREE.DoubleSide });
+  const p = positionWorld.xz;
+  const layers = smoothstep(0.3, 0.7, mx_noise_float(p.mul(0.045).add(6.3)).mul(0.5).add(0.5));
+  material.colorNode = Fn(() => {
+    const strip = texture(map, uv()).level(float(8)).rgb;
+    const tint = mix(vec3(1), strip.div(strip.x.max(strip.y).max(strip.z).max(0.01)), 0.12);
+    const snow = groundSample(scan.basecolor, SNOW_TILE, layers).rgb.mul(0.9);
+    const drift = mx_noise_float(p.mul(0.07).add(3.1)).mul(0.06).add(1);
+    const slope = smoothstep(0.08, 0.5, float(1).sub(normalWorld.y.abs()));
+    return snow
+      .mul(tint)
+      .mul(drift)
+      .mul(mix(vec3(1), SNOW_SHADE, slope));
+  })();
+  material.normalNode = bumpedNormal(groundSample(scan.height, SNOW_TILE, layers).r.mul(0.05));
+  material.roughnessNode = groundSample(scan.roughness, SNOW_TILE, layers).r.mul(0.25).add(0.62);
+  return material;
+}
+
 /** Grass colours (linear) the ground drifts towards: sun-dried straw and dark, lush clover. */
 const DRY_GRASS = vec3(0.24, 0.2, 0.065);
 const LUSH_GRASS = vec3(0.03, 0.1, 0.02);

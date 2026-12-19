@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_FLORA,
   FLORA,
+  isSnowGround,
   edgeSites,
   floraPlants,
   floraSpeciesAt,
@@ -130,5 +131,13 @@ describe('barren stones', () => {
     expect(red.b).toBeLessThan(red.g);
     const grey = groundTint([90, 90, 90, 255]);
     expect(grey.g).toBeCloseTo(1);
+  });
+});
+
+describe('isSnowGround', () => {
+  it('is true for blue-grey ground and false for green or red ground', () => {
+    expect(isSnowGround([120, 130, 160, 255, 110, 120, 150, 255])).toBe(true);
+    expect(isSnowGround([60, 120, 50, 255])).toBe(false);
+    expect(isSnowGround([150, 70, 50, 255])).toBe(false);
   });
 });

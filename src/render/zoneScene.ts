@@ -35,6 +35,7 @@ import {
   type BareScan,
   createGrassGroundMaterial,
   createScanTerrainMaterial,
+  createSnowGroundMaterial,
   createTerrainMaterial,
 } from './terrainMaterial';
 import { createWaterMaterial } from './waterMaterial';
@@ -55,7 +56,16 @@ import { detailHill, type DetailedHill } from './hillDetail';
 import { HILL_FOLIAGE, applyInstanceColors, isPlantModel, styleInstances, treeOverrideName } from './treeStyle';
 import { applyScatterRockMaterial } from './scatterRockMaterial';
 import { DEFAULT_TUFTS, createTuftField } from './ledgeTufts';
-import { DEFAULT_FLORA, FLORA, FLOWER_MODELS, GREEN_SHARE_MIN, barrenFlora, greenShare, quadSides } from './flora';
+import {
+  DEFAULT_FLORA,
+  FLORA,
+  FLOWER_MODELS,
+  GREEN_SHARE_MIN,
+  barrenFlora,
+  greenShare,
+  isSnowGround,
+  quadSides,
+} from './flora';
 import { type FloraLods, createFloraField, floraLods, groundTint, stoneLods } from './floraField';
 import { ROAD_STONES } from './roadStones';
 import {
@@ -492,6 +502,9 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   // Red, grey or sandy worlds: no meadow flowers, thinner ferns, and soil instead of grass underfoot (new look).
   const groundStrip = zone.terrain[Terrain.Ground];
   const barren = !!groundStrip && greenShare(toRGBA(groundStrip, palette)) < GREEN_SHARE_MIN;
+  // Snow-covered zones (zone 6): barren ground whose colour is bluest.
+  const snowy = barren && isSnowGround(toRGBA(groundStrip!, palette));
+  const snowMaps = pbr && snowy ? loadRockMaps('snow_ground') : undefined;
   const meadowMaps = pbr ? loadRockMaps('meadow_ground') : undefined;
   const dirtMaps = pbr ? loadRockMaps('dirt_road') : undefined;
   // Dirt, sand and bank strips (the new look): the strip's colour with a scan's detail.
@@ -543,19 +556,21 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
           ? roadMaps
             ? createMixedRoadMaterial(map, PATH_STYLE, roadMaps, pathRecipes(), villageRecipes(), roadField)
             : createRoadMaterial(map, PATH_STYLE)
-          : strip === Terrain.Ground && barren && bareScans
-            ? createScanTerrainMaterial(map, strip, bareScans[BARREN_GROUND.maps], BARREN_GROUND.tile)
-            : strip === Terrain.Ground
-              ? createGrassGroundMaterial(
-                  map,
-                  meadowMaps,
-                  cliffFoot && screeMaps ? { field: cliffFoot, scree: screeMaps } : undefined,
-                )
-              : strip === Terrain.River
-                ? createWaterMaterial(map, shore)
-                : bareScans && BARE_SCAN[strip]
-                  ? createScanTerrainMaterial(map, strip, bareScans[BARE_SCAN[strip]!.maps], BARE_SCAN[strip]!.tile)
-                  : createTerrainMaterial(map, strip);
+          : strip === Terrain.Ground && snowMaps
+            ? createSnowGroundMaterial(map, snowMaps)
+            : strip === Terrain.Ground && barren && bareScans
+              ? createScanTerrainMaterial(map, strip, bareScans[BARREN_GROUND.maps], BARREN_GROUND.tile)
+              : strip === Terrain.Ground
+                ? createGrassGroundMaterial(
+                    map,
+                    meadowMaps,
+                    cliffFoot && screeMaps ? { field: cliffFoot, scree: screeMaps } : undefined,
+                  )
+                : strip === Terrain.River
+                  ? createWaterMaterial(map, shore)
+                  : bareScans && BARE_SCAN[strip]
+                    ? createScanTerrainMaterial(map, strip, bareScans[BARE_SCAN[strip]!.maps], BARE_SCAN[strip]!.tile)
+                    : createTerrainMaterial(map, strip);
     addMesh(batch, material, `terrain${strip}`);
     if (strip === Terrain.Ground) groundMaterial = material;
   }

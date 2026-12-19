@@ -100,6 +100,19 @@ export function greenShare(rgba: ArrayLike<number>): number {
   return g / Math.max(1, r + g + b);
 }
 
+/** Ground under snow: on average blue is the strongest channel (zone 6's blue-grey strip; red worlds are red). */
+export function isSnowGround(rgba: ArrayLike<number>): boolean {
+  let r = 0,
+    g = 0,
+    b = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    r += rgba[i]!;
+    g += rgba[i + 1]!;
+    b += rgba[i + 2]!;
+  }
+  return b > r && b >= g;
+}
+
 /** Flora for barren ground: sparse ferns and heath on the open plain, the banks and ledges kept. */
 export function barrenFlora(o: Omit<FloraOptions, 'seed'>): Omit<FloraOptions, 'seed'> {
   return {
