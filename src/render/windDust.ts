@@ -4,7 +4,7 @@ import { skyLight } from './skyUniforms';
 import { WIND_DIR } from './windField';
 
 /**
- * Blowing dust on barren ground (the new look): grit and soft wisps streaming low over the plain downwind. The
+ * Blowing dust on barren ground (the new look): fine grit streaming low over the plain downwind. The
  * motes live in a box that wraps round the camera, so a fixed number cover wherever the party walks; one instanced
  * sprite mesh, animated wholly on the GPU.
  */
@@ -21,7 +21,10 @@ export interface DustStyle {
   speed?: number;
   /** Height band the grit spreads over above the ground. */
   lift?: number;
-  /** Whether some motes are soft wisps of haze (out in the open) or all are fine grit. */
+  /**
+   * Whether some motes are soft wisps of haze instead of fine grit. Off by default: as single sprites they read as
+   * round pale blobs, not haze.
+   */
   wisps?: boolean;
 }
 
@@ -30,7 +33,7 @@ export const CAVE_DUST: DustStyle = { count: 900, speed: 0.25, lift: 2.6, wisps:
 
 export function createWindDust(
   tint: THREE.Color,
-  { count = DUST_MOTES, speed: drift = SPEED, lift = 0.9, wisps = true }: DustStyle = {},
+  { count = DUST_MOTES, speed: drift = SPEED, lift = 0.9, wisps = false }: DustStyle = {},
 ): THREE.InstancedMesh {
   const seeds = new Float32Array(count * 4);
   let s = 1;
