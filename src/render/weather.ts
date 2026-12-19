@@ -6,6 +6,7 @@ import {
   fract,
   normalize,
   positionGeometry,
+  smoothstep,
   step,
   time,
   vec2,
@@ -25,6 +26,8 @@ const DROPS = 7000;
 /** Side of the box the drops fall in (render units) and its height. */
 const BOX = 26;
 const HEIGHT = 14;
+/** Half-width of a streak per unit of distance: about 1.5 px across on a 900 px tall view. */
+const RAIN_PIXEL = 0.0008;
 
 function rainMesh(): THREE.Mesh {
   const positions = new Float32Array(DROPS * 4 * 3);
@@ -72,15 +75,21 @@ function rainMesh(): THREE.Mesh {
   const on = step(seed.z, weatherLight.rain).mul(step(2.5, camDist));
   const away = normalize(vec2(px.sub(cameraPosition.x), pz.sub(cameraPosition.z)).add(vec2(0.0001, 0)));
   const right = vec2(away.y.negate(), away.x);
-  const width = float(0.009).mul(on);
-  const length = float(0.6).mul(on);
+  // About a pixel and a half wide at any distance (rain blurs into hairlines), a little longer for the blur.
+  const width = camDist.mul(RAIN_PIXEL).mul(on);
+  const length = float(0.85).mul(on);
   material.positionNode = vec3(
     px.add(right.x.mul(corner.x).mul(width)).add(corner.y.mul(length).mul(0.1)),
     py.add(corner.y.mul(length)),
     pz.add(right.y.mul(corner.x).mul(width)),
   );
-  material.colorNode = vec3(0.72, 0.78, 0.86);
-  material.opacityNode = weatherLight.rain.mul(0.35).mul(float(1).sub(corner.y.mul(0.6)));
+  material.colorNode = vec3(0.66, 0.7, 0.76);
+  // Faint, fading towards the streak's head and out towards the box edge so the wrap never shows.
+  const edgeFade = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, camDist));
+  material.opacityNode = weatherLight.rain
+    .mul(0.28)
+    .mul(float(1).sub(corner.y.mul(0.7)))
+    .mul(edgeFade);
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
