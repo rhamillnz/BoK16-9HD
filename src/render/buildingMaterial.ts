@@ -6,6 +6,9 @@ import {
   fract,
   luminance,
   mix,
+  mx_noise_float,
+  normalWorld,
+  positionGeometry,
   positionWorld,
   sin,
   smoothstep,
@@ -92,10 +95,38 @@ function buildingMaterial(src: THREE.MeshStandardMaterial, family: BuildingFamil
     const detail = colourDetail(maps.basecolor, scan);
     m.colorNode = kit.mul(mix(float(1), detail, look.mix)).mul(look.lift);
   }
+  m.colorNode = weathered(m.colorNode, family);
   m.roughnessNode = triplanar(maps.roughness, look.tile).r.mul(0.3).add(0.65);
   m.aoNode = triplanar(maps.ao, look.tile).r.mul(0.5).add(0.5);
   m.normalNode = bumpedNormal(triplanar(maps.height, look.tile).r.mul(look.bump));
   return m;
+}
+
+/** Rising damp and splash grime: how high it reaches up the walls (model units from the base) and its colour. */
+export const DAMP_HEIGHT = 1.1;
+const DAMP = vec3(0.5, 0.52, 0.42);
+/** Moss on roof tiles that face the sky. */
+const MOSS = vec3(0.22, 0.27, 0.09);
+export const MOSS_SHARE = 0.3;
+
+/**
+ * Weathering over a building surface: damp darkening the foot of every wall with a ragged top edge, and patches of
+ * moss on the roof where the tiles face up.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function weathered(base: any, family: BuildingFamily): any {
+  const p = positionWorld;
+  if (family === 'roof') {
+    const patch = mx_noise_float(p.mul(0.35))
+      .mul(0.6)
+      .add(mx_noise_float(p.mul(2.4)).mul(0.5))
+      .add(mx_noise_float(p.mul(9)).mul(0.25));
+    const moss = smoothstep(MOSS_SHARE - 0.1, MOSS_SHARE + 0.15, patch).mul(smoothstep(0.3, 0.6, normalWorld.y));
+    return mix(base, MOSS.mul(luminance(base).mul(2.2).add(0.5)), moss.mul(0.55));
+  }
+  const ragged = positionGeometry.y.add(mx_noise_float(p.mul(1.3)).mul(0.25)).add(mx_noise_float(p.mul(5)).mul(0.06));
+  const damp = float(1).sub(smoothstep(0.1, DAMP_HEIGHT, ragged));
+  return base.mul(mix(vec3(1), DAMP, damp.mul(0.85)));
 }
 
 /** Lamplight behind the windows (linear, before bloom), the share of windows lit, and the size of one window cell. */
