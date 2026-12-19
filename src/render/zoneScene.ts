@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { chunkBillboards } from './cullMath';
 import { type PbrMaps, loadRockMaps, pbrRockRequested } from './pbrRock';
+import { createSlotMaterial } from './slotMaterial';
 import {
   Fn,
   attribute,
@@ -589,7 +590,9 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
     const map = overrides?.slotTextures.get(image) ?? (src ? imageTexture(src, palette, false) : null);
     addMesh(
       batch,
-      new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.9, side: THREE.DoubleSide }),
+      pbr
+        ? createSlotMaterial(map)
+        : new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.9, side: THREE.DoubleSide }),
       `slot${image}`,
     );
   }

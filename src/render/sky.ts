@@ -30,6 +30,7 @@ import {
 } from 'three/tsl';
 import { computeSkyState, type Rgb, type Vec3 } from './skyMath';
 import { MINE_LOOK, outdoorMagicStrength, torchFlicker } from '../world/underground';
+import { pbrRockRequested } from './pbrRock';
 
 /**
  * Time-of-day sky: gradient dome (follows the camera), sun + moon discs, stars,
@@ -83,7 +84,13 @@ export function createSky(scene: THREE.Scene): Sky {
   scene.add(key, key.target, hemi);
 
   // Underground lantern: a point light that follows the camera, only lit in mine zones.
-  const torch = new THREE.PointLight(MINE_LOOK.torchColor, 0, MINE_LOOK.torchDistance, MINE_LOOK.torchDecay);
+  const pbrLook = pbrRockRequested();
+  const torch = new THREE.PointLight(
+    pbrLook ? MINE_LOOK.torchColorPbr : MINE_LOOK.torchColor,
+    0,
+    MINE_LOOK.torchDistance,
+    MINE_LOOK.torchDecay,
+  );
   // Always visible (intensity 0 when off): toggling visibility changes the light count and recompiles every lit material,
   // which left a mine zone loaded at start black.
   scene.add(torch);
@@ -307,7 +314,7 @@ export function createSky(scene: THREE.Scene): Sky {
 
     followShadow(x: number, y: number, z: number): void {
       if (underground) {
-        torch.position.set(x, y, z);
+        torch.position.set(x, y + (pbrLook ? MINE_LOOK.torchLift : 0), z);
         torch.intensity =
           MINE_LOOK.torchIntensity * (magic ? MINE_LOOK.magicBoost : 1) * torchFlicker(performance.now() / 1000);
         return;

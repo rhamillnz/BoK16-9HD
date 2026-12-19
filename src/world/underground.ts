@@ -41,6 +41,10 @@ export const MINE_LOOK = {
   /** Outdoors a light spell is a softer, wider glow than the mine lantern. */
   outdoorIntensity: 260,
   outdoorDistance: 46,
+  /** New look: the lantern is held up above the eye, so its light grazes walls and floor and their relief shows. */
+  torchLift: 0.9,
+  /** New look: a less saturated, warm-white flame. */
+  torchColorPbr: 0xffc488,
 } as const;
 
 /** Outdoor light-spell glow strength (0..1) for the sun's visibility: full at night, gone in daylight. */
