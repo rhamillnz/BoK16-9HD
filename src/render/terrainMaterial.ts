@@ -57,14 +57,17 @@ export function createTerrainMaterial(map: THREE.Texture, strip: number): THREE.
 }
 
 /** Scans the bare ground strips borrow in the new look. */
-export type BareScan = 'dirt_road' | 'river_mud';
+export type BareScan = 'dirt_road' | 'river_mud' | 'sand' | 'red_soil';
 
 /** Per bare strip (by Terrain number: 4 dirt, 6 sand, 7 bank): its scan and the scan's repeat in render units. */
 export const BARE_SCAN: Partial<Record<number, { maps: BareScan; tile: number }>> = {
   4: { maps: 'dirt_road', tile: 3 },
-  6: { maps: 'dirt_road', tile: 1.5 },
+  6: { maps: 'sand', tile: 2.5 },
   7: { maps: 'river_mud', tile: 3 },
 };
+
+/** Open ground of a barren zone (not green: the red world, grey or sandy regions) in the new look. */
+export const BARREN_GROUND: { maps: BareScan; tile: number } = { maps: 'red_soil', tile: 3.5 };
 
 /**
  * Bare ground strips (dirt, sand, banks) in the new look: the strip's own colour from a coarse mip (so its pixel

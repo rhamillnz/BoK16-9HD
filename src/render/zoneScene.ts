@@ -20,6 +20,7 @@ import { EF_2D_OBJECT, type Face, type Model } from '../formats/tbl';
 import { angleToRadians } from '../formats/world';
 import {
   BARE_SCAN,
+  BARREN_GROUND,
   type BareScan,
   createGrassGroundMaterial,
   createScanTerrainMaterial,
@@ -477,11 +478,19 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
   const cliffFootField =
     pbr && hillCells.size ? buildCliffFootField([...hillCells.values()].flatMap((b) => b.positions)) : undefined;
   const cliffFoot = cliffFootField ? { field: cliffFootField, texture: cliffFootTexture(cliffFootField) } : undefined;
+  // Red, grey or sandy worlds: no meadow flowers, thinner ferns, and soil instead of grass underfoot (new look).
+  const groundStrip = zone.terrain[Terrain.Ground];
+  const barren = !!groundStrip && greenShare(toRGBA(groundStrip, palette)) < GREEN_SHARE_MIN;
   const meadowMaps = pbr ? loadRockMaps('meadow_ground') : undefined;
   const dirtMaps = pbr ? loadRockMaps('dirt_road') : undefined;
   // Dirt, sand and bank strips (the new look): the strip's colour with a scan's detail.
   const bareScans: Record<BareScan, PbrMaps> | undefined = dirtMaps
-    ? { dirt_road: dirtMaps, river_mud: loadRockMaps('river_mud') }
+    ? {
+        dirt_road: dirtMaps,
+        river_mud: loadRockMaps('river_mud'),
+        sand: loadRockMaps('sand'),
+        red_soil: loadRockMaps('red_soil'),
+      }
     : undefined;
   const roadMaps: RoadMaps | undefined =
     pbr && dirtMaps
@@ -522,17 +531,19 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
           ? roadMaps
             ? createMixedRoadMaterial(map, PATH_STYLE, roadMaps, pathRecipes(), villageRecipes(), roadField)
             : createRoadMaterial(map, PATH_STYLE)
-          : strip === Terrain.Ground
-            ? createGrassGroundMaterial(
-                map,
-                meadowMaps,
-                cliffFoot && screeMaps ? { field: cliffFoot, scree: screeMaps } : undefined,
-              )
-            : strip === Terrain.River
-              ? createWaterMaterial(map, shore)
-              : bareScans && BARE_SCAN[strip]
-                ? createScanTerrainMaterial(map, strip, bareScans[BARE_SCAN[strip]!.maps], BARE_SCAN[strip]!.tile)
-                : createTerrainMaterial(map, strip);
+          : strip === Terrain.Ground && barren && bareScans
+            ? createScanTerrainMaterial(map, strip, bareScans[BARREN_GROUND.maps], BARREN_GROUND.tile)
+            : strip === Terrain.Ground
+              ? createGrassGroundMaterial(
+                  map,
+                  meadowMaps,
+                  cliffFoot && screeMaps ? { field: cliffFoot, scree: screeMaps } : undefined,
+                )
+              : strip === Terrain.River
+                ? createWaterMaterial(map, shore)
+                : bareScans && BARE_SCAN[strip]
+                  ? createScanTerrainMaterial(map, strip, bareScans[BARE_SCAN[strip]!.maps], BARE_SCAN[strip]!.tile)
+                  : createTerrainMaterial(map, strip);
     addMesh(batch, material, `terrain${strip}`);
   }
   // Verges and ditches beside the cart roads (?pbr=1), drawn before the roads so a road covers a neighbour's verge.
@@ -718,9 +729,6 @@ export function buildZoneScene(zone: ZoneData, overrides?: ZoneOverridePlan): Zo
 
   // TreeGen ground flora (the new look): ferns, heather, wildflowers, reeds and grass clumps on the meadow, the ledges
   // and tops, the verges and the river bank, streamed around the view.
-  // Red, grey or sandy worlds get no meadow flowers and thinner ferns.
-  const groundStrip = zone.terrain[Terrain.Ground];
-  const barren = !!groundStrip && greenShare(toRGBA(groundStrip, palette)) < GREEN_SHARE_MIN;
   const floraModels = new Map<string, FloraLods>();
   for (const f of FLORA) {
     if (barren && FLOWER_MODELS.has(f.model)) continue;
