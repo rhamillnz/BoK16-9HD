@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { cos, float, instancedBufferAttribute, mix, pow, sin, smoothstep, time, uv, vec3 } from 'three/tsl';
 import { skyLight } from './skyUniforms';
+import { dryAir } from './weatherUniforms';
 
 /**
  * Fireflies (the new look): after dusk, small lights drift low round the trees and along the river banks, each on
@@ -69,7 +70,7 @@ export function createFireflies(sites: readonly FireflySite[]): THREE.InstancedM
     .sub(smoothstep(0, 1, d))
     .pow(2.5);
   m.colorNode = vec3(GLOW.r, GLOW.g, GLOW.b).mul(mix(float(0.4), float(3.2), pulse));
-  m.opacityNode = glow.mul(night);
+  m.opacityNode = glow.mul(night).mul(dryAir);
   const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), m, kept.length);
   mesh.name = 'fireflies';
   mesh.frustumCulled = false;

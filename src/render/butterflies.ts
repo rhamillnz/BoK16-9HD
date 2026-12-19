@@ -17,11 +17,12 @@ import {
   vec3,
 } from 'three/tsl';
 import { skyLight } from './skyUniforms';
+import { dryAir } from './weatherUniforms';
 
 /**
  * Butterflies (the new look): by day white, yellow, orange and blue butterflies flutter over the meadows round the
  * party. A fixed flock wraps round the camera, each on its own wandering loop; one instanced sprite mesh per green
- * zone: the wings are drawn in the shader and the flap squeezes the sprite's width; hidden at night.
+ * zone: the wings are drawn in the shader and the flap squeezes the sprite's width; hidden at night and in rain.
  */
 
 /** How many butterflies flutter round the party, and the half-width of the box they wrap round the camera in. */
@@ -95,7 +96,7 @@ export function createButterflies(count = BUTTERFLIES): THREE.InstancedMesh {
   const edge = smoothstep(0.3, 0.48, upper).mul(step(upper, float(0.48)));
   m.colorNode = mix(colour, colour.mul(0.25), max(edge.mul(0.7), body)).mul(0.8);
   const day = smoothstep(0.25, 0.5, skyLight.sunVis);
-  m.opacityNode = shape.mul(day).mul(step(0.5, fade));
+  m.opacityNode = shape.mul(day).mul(step(0.5, fade)).mul(dryAir);
   const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), m, count);
   mesh.name = 'butterflies';
   mesh.frustumCulled = false;

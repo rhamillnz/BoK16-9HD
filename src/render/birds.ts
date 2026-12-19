@@ -16,6 +16,7 @@ import {
   vec3,
 } from 'three/tsl';
 import { skyLight } from './skyUniforms';
+import { dryAir } from './weatherUniforms';
 
 /**
  * Birds (the new look): a few small flocks wheel high over every outdoor zone, dark against the sky, gliding and
@@ -83,7 +84,10 @@ export function createBirds(flocks = FLOCKS, perFlock = BIRDS_PER_FLOCK): THREE.
     .sub(smoothstep(BOX * 0.75, BOX, away))
     .mul(step(NEAR, away));
   m.colorNode = vec3(0.035, 0.035, 0.04);
-  m.opacityNode = shape.mul(step(0.5, fade)).mul(smoothstep(0.2, 0.45, skyLight.sunVis));
+  m.opacityNode = shape
+    .mul(step(0.5, fade))
+    .mul(smoothstep(0.2, 0.45, skyLight.sunVis))
+    .mul(dryAir);
   const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), m, count);
   mesh.name = 'birds';
   mesh.frustumCulled = false;
